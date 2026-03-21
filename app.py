@@ -248,7 +248,7 @@ def _render_run_metrics(
         if verdict_rows:
             import pandas as pd
             vdf = pd.DataFrame(verdict_rows).set_index("Iteration")
-            st.dataframe(vdf, use_container_width=True)
+            st.dataframe(vdf, width="stretch")
 
     # ── 4. Violation Summary ──
     st.markdown("#### Violations Across Iterations")
@@ -350,8 +350,9 @@ def _render_run_metrics(
     # ── 8. Exchange Rates Used ──
     if result.phase1.currency_rates:
         st.markdown("#### Exchange Rates")
-        rate_cols = st.columns(min(len(result.phase1.currency_rates), 5))
-        for i, rate in enumerate(result.phase1.currency_rates):
+        max_cols = min(len(result.phase1.currency_rates), 5)
+        rate_cols = st.columns(max_cols)
+        for i, rate in enumerate(result.phase1.currency_rates[:max_cols]):
             with rate_cols[i]:
                 st.metric(
                     f"{rate.base} → {rate.target}",
@@ -391,7 +392,7 @@ if submitted:
     )
     st.caption(
         f"{query.start_date} to {query.end_date} / "
-        f"${query.budget:.0f} {query.currency} / "
+        f"{query.currency} {query.budget:.0f} / "
         f"{query.travelers} traveler(s)"
     )
 

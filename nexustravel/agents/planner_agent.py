@@ -56,12 +56,14 @@ class PlannerAgent(BaseAgent):
 
         if flight:
             self.emit_thought(
-                f"Selected flight: {flight.airline} {flight.flight_number} ${flight.price:.0f}",
+                f"Selected flight: {flight.airline} {flight.flight_number} "
+                f"{flight.currency} {flight.price:.0f}",
                 Phase.PLANNING,
             )
         if hotel:
             self.emit_thought(
-                f"Selected hotel: {hotel.name} ${hotel.price_per_night:.0f}/night",
+                f"Selected hotel: {hotel.name} "
+                f"{hotel.currency} {hotel.price_per_night:.0f}/night",
                 Phase.PLANNING,
             )
 
@@ -112,11 +114,14 @@ class PlannerAgent(BaseAgent):
             )
             itinerary = self._fallback_plan(query, phase1, flight, hotel)
 
-        # Calculate total cost
-        itinerary.total_cost = self._calculate_cost(itinerary, query)
+        # Calculate total cost (converted to budget currency)
+        itinerary.total_cost = self._calculate_cost(
+            itinerary, query, phase1.currency_rates
+        )
 
         self.emit_thought(
-            f"Itinerary ready: {len(itinerary.days)} days, ${itinerary.total_cost:.0f} total",
+            f"Itinerary ready: {len(itinerary.days)} days, "
+            f"{query.currency} {itinerary.total_cost:.0f} total",
             Phase.PLANNING,
             is_complete=True,
         )
@@ -140,9 +145,14 @@ class PlannerAgent(BaseAgent):
         if not hotels:
             return None
         nights = (query.end_date - query.start_date).days
-        budget_half = query.budget * 0.4
-        max_per_night = budget_half / max(nights, 1)
-        affordable = [h for h in hotels if h.price_per_night <= max_per_night]
+        # Respect max_hotel_price from compromise agent if set
+        max_hotel_price = query.preferences.get("max_hotel_price")
+        if max_hotel_price is not None:
+            affordable = [h for h in hotels if h.price_per_night <= max_hotel_price]
+        else:
+            budget_half = query.budget * 0.4
+            max_per_night = budget_half / max(nights, 1)
+            affordable = [h for h in hotels if h.price_per_night <= max_per_night]
         pool = affordable if affordable else hotels[:10]
         # Prefer higher rated among affordable
         pool.sort(key=lambda h: (-(h.rating or 0), h.price_per_night))
@@ -303,15 +313,42 @@ class PlannerAgent(BaseAgent):
             notes="Generated via rule-based fallback (LLM unavailable)",
         )
 
-    def _calculate_cost(self, itinerary: Itinerary, query: TravelQuery) -> float:
+    def _calculate_cost(
+        self, itinerary: Itinerary, query: TravelQuery,
+        currency_rates: list | None = None,
+    ) -> float:
+        """Calculate total cost converted to the budget currency."""
+        budget_currency = query.currency
+
+        # Build rate lookup: base=budget_currency, target->rate
+        rate_map: dict[str, float] = {budget_currency: 1.0}
+        for r in (currency_rates or []):
+            if r.base == budget_currency:
+                rate_map[r.target] = r.rate
+            elif r.target == budget_currency:
+                rate_map[r.base] = 1.0 / r.rate if r.rate else 1.0
+
+        def convert(amount: float, from_curr: str) -> float:
+            if from_curr == budget_currency:
+                return amount
+            if from_curr in rate_map:
+                return amount / rate_map[from_curr]
+            return amount  # fallback: assume 1:1
+
         nights = (query.end_date - query.start_date).days
-        flight_cost = itinerary.selected_flight.price if itinerary.selected_flight else 0
+        flight_cost = (
+            convert(itinerary.selected_flight.price, itinerary.selected_flight.currency)
+            if itinerary.selected_flight else 0
+        )
         hotel_cost = (
-            itinerary.selected_hotel.price_per_night * nights
-            if itinerary.selected_hotel
-            else 0
+            convert(
+                itinerary.selected_hotel.price_per_night * nights,
+                itinerary.selected_hotel.currency,
+            )
+            if itinerary.selected_hotel else 0
         )
         activity_cost = sum(
-            a.cost for day in itinerary.days for a in day.activities
+            convert(a.cost, a.currency)
+            for day in itinerary.days for a in day.activities
         )
         return round((flight_cost + hotel_cost + activity_cost) * query.travelers, 2)

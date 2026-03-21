@@ -84,6 +84,7 @@ class Pipeline:
         # ── Phase 3-4: Validation + Routing Loop ───────────────────
         history: list[IterationRecord] = []
         consensus = ConsensusResult(reached=False, score=0.0)
+        tried_strategies: set[str] = set()
 
         for iteration in range(self._max_iterations):
             self._emit(
@@ -136,8 +137,11 @@ class Pipeline:
                 # Store itinerary cost for proportional fallback budget relaxation
                 self._last_itinerary_cost = itinerary.total_cost
                 compromise = await self._compromise(
-                    deadlock, consensus, itinerary, phase1
+                    deadlock, consensus, itinerary, phase1, tried_strategies
                 )
+                # Track which strategies were tried so next iteration escalates
+                for action in compromise.actions:
+                    tried_strategies.add(action.strategy.value)
                 record.compromise = compromise
 
                 # Update the ConsensusValidator thresholds based on compromise
@@ -216,6 +220,7 @@ class Pipeline:
         consensus: ConsensusResult,
         itinerary: Itinerary,
         phase1: Phase1Result,
+        tried_strategies: set[str] | None = None,
     ) -> CompromiseProposal:
         """Invoke compromise agent to resolve deadlock."""
         agent = CompromiseAgent(self._stream)
@@ -224,6 +229,7 @@ class Pipeline:
             "consensus": consensus,
             "itinerary": itinerary,
             "phase1": phase1,
+            "tried_strategies": tried_strategies or set(),
         })
 
     def _format_critique_feedback(
@@ -352,11 +358,11 @@ class Pipeline:
     def _parse_suggested_budget(description: str, fallback: float) -> float:
         """Extract the suggested new budget from a RELAX_BUDGET action description.
 
-        Expected format: 'Increase budget by X to Y'
+        Expected format: 'Increase budget by CURRENCY X to CURRENCY Y'
         """
         import re
-        # Try to find the target amount (after "to")
-        match = re.search(r"to\s+\$?([\d,.]+)", description)
+        # Try to find the target amount (after "to" + optional currency code)
+        match = re.search(r"to\s+(?:\$|[A-Z]{3}\s+)?([\d,.]+)", description)
         if match:
             try:
                 return float(match.group(1).replace(",", ""))

@@ -7,6 +7,7 @@ to break the deadlock while preserving trip quality.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from nexustravel.agents.base_agent import BaseAgent
@@ -67,18 +68,24 @@ class CompromiseAgent(BaseAgent):
         consensus: ConsensusResult = context["consensus"]
         itinerary: Itinerary = context["itinerary"]
         phase1: Phase1Result = context["phase1"]
+        # Strategies already tried in previous compromise iterations
+        tried_strategies: set[str] = context.get("tried_strategies", set())
+
+        currency = itinerary.query.currency
 
         self.emit_thought(
             f"Analyzing deadlock at iteration {deadlock.iteration}...",
             Phase.COMPROMISE,
         )
 
+        # Extract actual total cost in budget currency from BudgetAgent feedback
+        budget_total = self._extract_budget_total(consensus, currency)
+
         actions: list[CompromiseAction] = []
 
         # Gather all blocking violations
         blocking = consensus.blocking_violations
         if not blocking:
-            # Use all violations sorted by severity
             all_violations = []
             for fb in consensus.feedbacks:
                 all_violations.extend(fb.violations)
@@ -95,12 +102,34 @@ class CompromiseAgent(BaseAgent):
                 [CompromiseStrategy.SUBSTITUTE],
             )
 
-            # Try strategies in priority order until one produces an action
+            # If budget overage is massive (>3x), skip less impactful
+            # strategies and go straight to RELAX_BUDGET
+            if violation.constraint_type == ConstraintType.BUDGET:
+                budget = itinerary.query.budget
+                if budget_total > budget * 3:
+                    self.emit_thought(
+                        f"Budget gap is massive ({currency} {budget_total:.0f} vs "
+                        f"{currency} {budget:.0f}) - escalating to budget relaxation",
+                        Phase.COMPROMISE,
+                    )
+                    strategies = [CompromiseStrategy.RELAX_BUDGET]
+                else:
+                    # Filter out strategies already tried in previous iterations
+                    remaining = [
+                        s for s in strategies
+                        if s.value not in tried_strategies
+                    ]
+                    if remaining:
+                        strategies = remaining
+                    # If all tried, escalate to next untried
+                    elif CompromiseStrategy.RELAX_BUDGET.value not in tried_strategies:
+                        strategies = [CompromiseStrategy.RELAX_BUDGET]
+
             action = None
             for strategy in strategies:
                 action = self._propose_action(
                     strategy, violation.constraint_type, violation.description,
-                    itinerary, phase1,
+                    itinerary, phase1, currency, budget_total,
                 )
                 if action:
                     break
@@ -126,6 +155,29 @@ class CompromiseAgent(BaseAgent):
             rationale=rationale,
         )
 
+    @staticmethod
+    def _extract_budget_total(
+        consensus: ConsensusResult, currency: str
+    ) -> float:
+        """Extract the actual calculated total from BudgetAgent's violation description.
+
+        The BudgetAgent reports violations like:
+          'Total INR 93852 exceeds budget INR 2000 by INR 91852 (4593% over)'
+        We parse the total from this to get the real cost in budget currency.
+        """
+        for fb in consensus.feedbacks:
+            if fb.agent == AgentRole.BUDGET:
+                for v in fb.violations:
+                    match = re.search(
+                        r"Total\s+\S+\s+([\d,.]+)\s+exceeds", v.description
+                    )
+                    if match:
+                        try:
+                            return float(match.group(1).replace(",", ""))
+                        except ValueError:
+                            pass
+        return 0.0
+
     def _propose_action(
         self,
         strategy: CompromiseStrategy,
@@ -133,11 +185,12 @@ class CompromiseAgent(BaseAgent):
         description: str,
         itinerary: Itinerary,
         phase1: Phase1Result,
+        currency: str = "USD",
+        budget_total: float = 0.0,
     ) -> CompromiseAction | None:
         """Propose a concrete action based on the strategy."""
 
         if strategy == CompromiseStrategy.DOWNGRADE:
-            # Find a cheaper hotel alternative
             current_price = (
                 itinerary.selected_hotel.price_per_night
                 if itinerary.selected_hotel else 0
@@ -153,12 +206,17 @@ class CompromiseAgent(BaseAgent):
                 return CompromiseAction(
                     strategy=strategy,
                     target_agent=AgentRole.HOTELS,
-                    description=f"Downgrade hotel to {alt.name} (${alt.price_per_night:.0f}/night)",
-                    impact=f"Saves ${savings * nights:.0f} over {nights} nights",
+                    description=(
+                        f"Downgrade hotel to {alt.name} "
+                        f"({currency} {alt.price_per_night:.0f}/night)"
+                    ),
+                    impact=(
+                        f"Saves {currency} {savings * nights:.0f} "
+                        f"over {nights} nights"
+                    ),
                 )
 
         elif strategy == CompromiseStrategy.DROP_ACTIVITY:
-            # Drop the most expensive activity
             all_activities = [
                 (day, act)
                 for day in itinerary.days
@@ -171,20 +229,31 @@ class CompromiseAgent(BaseAgent):
                 return CompromiseAction(
                     strategy=strategy,
                     target_agent=AgentRole.ACTIVITIES,
-                    description=f"Drop '{expensive.title}' (${expensive.cost:.0f})",
-                    impact=f"Saves ${expensive.cost:.0f}",
+                    description=(
+                        f"Drop '{expensive.title}' "
+                        f"({currency} {expensive.cost:.0f})"
+                    ),
+                    impact=f"Saves {currency} {expensive.cost:.0f}",
                 )
 
         elif strategy == CompromiseStrategy.RELAX_BUDGET:
-            # Suggest budget increase
-            total = itinerary.total_cost
             budget = itinerary.query.budget
-            needed = total - budget
+            # Use the budget agent's calculated total if available,
+            # otherwise fall back to itinerary total_cost
+            actual_total = budget_total if budget_total > 0 else itinerary.total_cost
+            needed = actual_total - budget
+            target = round(actual_total * 1.05, 2)  # 5% buffer
             return CompromiseAction(
                 strategy=strategy,
                 target_agent=AgentRole.BUDGET,
-                description=f"Increase budget by ${needed:.0f} to ${total:.0f}",
-                impact=f"Covers all planned expenses (${needed:.0f} additional)",
+                description=(
+                    f"Increase budget by {currency} {needed:.0f} "
+                    f"to {currency} {target:.0f}"
+                ),
+                impact=(
+                    f"Covers all planned expenses "
+                    f"({currency} {needed:.0f} additional)"
+                ),
             )
 
         elif strategy == CompromiseStrategy.SUBSTITUTE:

@@ -1,5 +1,7 @@
 <div align="center">
 
+<div align="center">
+
 # NexusTravel
 
 ### Multi-Agent AI Travel Planner with Deadlock Detection & Compromise Resolution
@@ -19,15 +21,30 @@
 
 **9 autonomous agents** | **7 real-time APIs** | **4-phase pipeline** | **3 deadlock detection methods**
 
-*Built for academic research. All APIs free. LLM runs locally.*
+*All APIs free. LLM runs locally. Your data never leaves your machine.*
+
+</div>
 
 <br/>
 
-[Getting Started](#-getting-started) &bull; [Architecture](#-architecture) &bull; [How It Works](#-how-it-works) &bull; [Agents](#-agent-roster) &bull; [Tech Stack](#-tech-stack)
+## Table of Contents
+
+- [The Problem](#the-problem)
+- [The Solution](#the-solution)
+- [Key Features](#key-features)
+- [Architecture](#architecture)
+- [How It Works](#how-it-works)
+  - [Phase 1 -- Data Gathering](#phase-1----data-gathering)
+  - [Phase 2 -- Planning](#phase-2----planning)
+  - [Phase 3 -- Validation](#phase-3----validation)
+  - [Phase 4 -- Resolution](#phase-4----resolution)
+- [Consensus](#consensus)
+- [Agent Roster](#agent-roster)
+- [Getting Started](#getting-started)
+- [Tech Stack](#tech-stack)
+- [Project Structure](#project-structure)
 
 ---
-
-</div>
 
 <br/>
 
@@ -37,7 +54,7 @@ Traditional AI travel planners generate a single itinerary and call it done. Whe
 
 ## The Solution
 
-**NexusTravel** uses a multi-agent system where specialized AI agents collaborate, critique, and negotiate to produce validated travel itineraries. When agents reach a deadlock (e.g., fixing the budget breaks the schedule, and fixing the schedule re-breaks the budget), a novel **deadlock detection and compromise resolution** system kicks in to find the minimum relaxation needed to converge on a valid plan.
+**NexusTravel** uses a multi-agent system where specialized AI agents collaborate, critique, and negotiate to produce validated travel itineraries. When agents reach a deadlock (e.g., fixing the budget breaks the schedule, and fixing the schedule re-breaks the budget), a deadlock detection and compromise resolution system kicks in to find the minimum relaxation needed to converge on a valid plan.
 
 <br/>
 
@@ -67,7 +84,7 @@ Traditional AI travel planners generate a single itinerary and call it done. Whe
 <tr>
 <td width="50%">
 
-### Deadlock Detection (Core Novelty)
+### Deadlock Detection
 - Constraint oscillation tracking (T-F-T patterns)
 - Score stagnation detection (<0.02 improvement)
 - Conflict graph cycle detection via NetworkX
@@ -76,7 +93,7 @@ Traditional AI travel planners generate a single itinerary and call it done. Whe
 </td>
 <td width="50%">
 
-### Compromise Resolution (Core Novelty)
+### Compromise Resolution
 - Minimum constraint relaxation strategy
 - Priority-ordered compromise actions per constraint type
 - Dynamic consensus threshold adjustment
@@ -99,70 +116,129 @@ Traditional AI travel planners generate a single itinerary and call it done. Whe
 ## How It Works
 
 ### Phase 1 -- Data Gathering
-The **Orchestrator** geocodes the destination once, then dispatches 5 agents in parallel via `asyncio.gather`:
 
-| Agent | API | Data |
-|:------|:----|:-----|
-| SkyScanAgent | OpenSky Network | Real flight departures/arrivals with distance-based price estimation |
-| StayFinderAgent | OSM Overpass | Hotels, hostels, apartments with star ratings and amenities |
-| PlacesAgent | OpenTripMap | Attractions filtered by user interest categories |
-| Weather | Open-Meteo | Daily forecasts (temp, conditions, precipitation) |
-| Currency | Frankfurter | Live exchange rates for multi-currency budgeting |
+The **Orchestrator** geocodes the destination once using Nominatim (with a built-in correction dictionary for 30+ common misspellings like "Banglore" -> "Bangalore, India"), then dispatches 5 agents in parallel via `asyncio.gather`:
 
-Graceful degradation: if any agent fails, the others continue with partial data.
+| Agent | API | What it does |
+|:------|:----|:-------------|
+| **SkyScanAgent** | OpenSky Network | Looks up ICAO codes for origin/destination airports, queries OpenSky for real departures/arrivals. Falls back to distance-based flight estimates (price = $0.10/km, duration from distance) when OpenSky returns no results for future dates. Sorts by price. |
+| **StayFinderAgent** | OSM Overpass | Uses the geocoded bounding box to query OpenStreetMap for hotels, hostels, and apartments. Parses OSM tags for star ratings, amenities, and estimates prices from stars. |
+| **PlacesAgent** | OpenTripMap | Searches within a radius of the destination coordinates. Filters by user interest categories (museums, historic, nature, etc.). Fetches details and deduplicates by name. |
+| **Weather** | Open-Meteo | Fetches daily forecasts for the destination coordinates and trip date range. Returns high/low temps, conditions, precipitation %. |
+| **Currency** | Frankfurter | Fetches live exchange rates from the user's currency to common currencies (USD, EUR, GBP, JPY, INR). Used for multi-currency cost validation. |
+
+**Graceful degradation**: `asyncio.gather(return_exceptions=True)` ensures that if any agent fails (API timeout, rate limit, etc.), the others still return data. Failed agents produce empty lists; the pipeline continues with partial data.
+
+---
 
 ### Phase 2 -- Planning
-The **PlannerAgent** selects the optimal flight (fewest stops, within budget) and hotel (highest rated, affordable), then constructs a structured prompt for **Mistral 7B** via Ollama. The LLM generates a day-by-day itinerary with time slots, activities, and meals. Includes a JSON repair pipeline (strip markdown fences, balance brackets, fix trailing commas) and automatic temperature bumping on retry. Falls back to a deterministic rule-based planner if the LLM is unavailable.
+
+The **PlannerAgent** handles flight and hotel selection deterministically, then delegates itinerary generation to the LLM:
+
+**Flight selection**: Filters to affordable flights (<=40% of budget), sorts by (stops ascending, price ascending), picks the best. If no affordable options, picks from the top 5 overall.
+
+**Hotel selection**: Calculates max per-night price from budget (40% of budget / nights), filters affordable hotels, sorts by (rating descending, price ascending). Respects `max_hotel_price` preference when set by the compromise agent.
+
+**LLM itinerary generation**: Constructs a structured prompt containing trip parameters, pre-selected flight/hotel (marked as locked), top 15 attractions, and full weather forecast. Sends to Mistral 7B via Ollama's `/api/generate` endpoint with the full Pydantic JSON schema injected.
+
+**JSON repair pipeline**: The raw LLM response goes through: strip markdown fences -> truncate trailing text -> remove `//` comments -> fix unquoted keys -> balance brackets -> remove trailing commas -> Pydantic validation. Retries up to 3 times with temperature bump (+0.1 per attempt) on parse failure.
+
+**Rule-based fallback**: If the LLM times out or produces unparseable output after 3 retries, a deterministic fallback generates the itinerary: Day 1 arrival + 1 activity, middle days 3 activities each (09:00-11:00, 13:00-15:00, 16:00-18:00), last day check-out + departure. Weather-aware: skips outdoor activities on rainy days (>50% precipitation).
+
+**Cost calculation**: All costs (flights, hotel, activities) are converted to the user's budget currency using Phase 1 exchange rates before summing.
+
+---
 
 ### Phase 3 -- Validation
-The **CritiqueOrchestrator** fans out the itinerary to 3 deterministic validators in parallel:
 
-| Validator | Checks |
-|:----------|:-------|
-| **CriticAgent** | Day count, time overlaps, activity hours (06:00-23:00), empty days, flight/hotel selected |
-| **BudgetAgent** | Total cost breakdown with currency conversion, tiered severity (>120% = FAIL) |
-| **LogisticsAgent** | Outdoor activities in bad weather, extreme temperatures, activity density |
+The **CritiqueOrchestrator** fans out the itinerary to 3 deterministic validators in parallel. No validator modifies the itinerary -- they only observe and report issues.
 
-The **ConsensusValidator** evaluates results with query-conditioned severity dampening (e.g., `budget_flexible: true` dampens budget violations to 60%).
+| Validator | What it checks | Severity logic |
+|:----------|:---------------|:---------------|
+| **CriticAgent** | Day count matches query dates, no time overlaps within days, activities within 06:00-23:00, no empty days, flight selected, hotel selected | max_severity >= 0.7 -> FAIL, >= 0.3 -> WARN, else PASS |
+| **BudgetAgent** | Calculates total: flights + hotel\*nights + activities + meals ($30/day/person). Converts all currencies via rate_map from Phase 1. Computes budget_ratio = total/budget. | >120% over -> FAIL, 100-120% -> WARN, <100% -> PASS |
+| **LogisticsAgent** | Outdoor activities during bad weather (>60% rain, storm, snow), extreme temperatures (>40C or <-5C), activity density >5/day, average density >4/day | >=3 high-severity violations -> FAIL, any -> WARN, else PASS |
 
-### Phase 4 -- Resolution (Core Novelty)
+All three validators are deterministic rule-based (no LLM). This is intentional: validators act as objective quality inspectors using deterministic math, while the Planner (LLM) is the creative agent that generates and revises plans.
 
-**No deadlock?** Critique feedback is formatted and sent back to the PlannerAgent for a re-draft. Same data, smarter plan.
+---
 
-**Deadlock detected?** The system deploys a 3-method detection approach:
+### Phase 4 -- Resolution
 
-1. **Constraint Oscillation** -- A violation appears, disappears, then reappears (T-F-T pattern)
-2. **Score Stagnation** -- Consensus score improves by less than 0.02 across iterations
-3. **Conflict Graph Cycles** -- NetworkX detects circular dependencies between agents
+The pipeline checks if consensus was reached. If not, it enters the resolution phase:
 
-When deadlock is confirmed, the **CompromiseAgent** selects the least-disruptive relaxation strategy:
+**No deadlock detected** (Routing Rule A): All validator critiques are formatted into a structured `critique_feedback` string and sent back to the PlannerAgent. The LLM sees exactly what went wrong ("PREVIOUS DRAFT FAILED VALIDATION: [BUDGET] CRITICAL: Over budget by 40%...") and generates a corrected draft. Phase 1 data is reused -- only the plan is re-shuffled.
+
+**Deadlock detected** (Routing Rule B): The **DeadlockMonitor** checks the iteration history using three methods:
+
+| Method | How it works |
+|:-------|:-------------|
+| **Constraint Oscillation** | Tracks each violation description across iterations as a boolean timeline. Detects True-False-True patterns where violations keep appearing and disappearing. |
+| **Score Stagnation** | Checks last 2-3 consensus scores. If maximum improvement < 0.02, the system is stagnant. |
+| **Conflict Graph Cycles** | Builds a NetworkX directed graph where edges represent cross-domain constraint violations. Uses `nx.simple_cycles()` to detect circular dependencies. |
+
+When deadlock is confirmed, the **CompromiseAgent** selects the least-disruptive relaxation strategy. It tracks previously tried strategies across iterations and escalates when earlier approaches didn't work:
 
 | Constraint | Strategy Priority (least to most disruptive) |
 |:-----------|:----------------------------------------------|
-| Budget | Downgrade hotel --> Drop expensive activity --> Relax budget |
-| Time | Drop activity --> Shift dates |
-| Preference | Substitute activity --> Drop activity |
-| Availability | Substitute --> Shift dates |
+| Budget | Downgrade hotel -> Drop expensive activity -> Relax budget |
+| Time | Drop activity -> Shift dates |
+| Preference | Substitute activity -> Drop activity |
+| Availability | Substitute -> Shift dates |
 
-Consensus thresholds are dynamically adjusted, the query is modified, and the pipeline re-fetches fresh API data before re-planning.
+For massive budget gaps (>3x over budget), the agent skips incremental strategies and goes straight to budget relaxation using the BudgetAgent's actual calculated total in the user's currency.
+
+After compromise:
+1. Consensus thresholds are dampened (e.g., RELAX_BUDGET -> budget severity \* 0.6)
+2. The query is modified via `model_copy(update=...)` (e.g., increased budget, `max_hotel_price` set)
+3. Phase 1 re-runs with modified parameters (genuinely new API data)
+4. Phase 2 re-runs with fresh data + critique context
+
+The loop continues until consensus is reached or max iterations (5) are exhausted.
+
+<br/>
+
+## Consensus
+
+The **ConsensusValidator** is initialized with the user's `TravelQuery` and derives per-constraint severity dampening factors:
+
+| Query characteristic | Effect |
+|:---------------------|:-------|
+| `budget_flexible: true` in preferences | Budget violations dampened to 60% severity |
+| 4+ interest categories provided | Preference mismatches dampened to 70% |
+| Short trips (1-2 days) | Time constraint strictness increased to 120% |
+
+**Scoring**: Each validator's verdict is scored (PASS=1.0, WARN=0.5, FAIL=0.0), weighted by confidence, and averaged. Blocking violations are identified by applying the dampening factors to violation severities.
+
+**Consensus is reached when**:
+- Weighted score >= threshold (default 0.8), AND
+- No hard fail (any agent gave FAIL with confidence >= 0.7 AND that agent's dampened violations >= 0.7 severity)
+
+**After compromise**, the validator's thresholds update dynamically:
+- RELAX_BUDGET -> budget severity \* 0.6
+- DOWNGRADE -> preference severity \* 0.7
+- DROP_ACTIVITY -> time/preference severity \* 0.8
+- SHIFT_DATES -> availability severity \* 0.7
+
+This ensures the next consensus evaluation uses relaxed expectations matching the compromise.
 
 <br/>
 
 ## Agent Roster
 
-| # | Agent | Phase | LLM? | Role |
-|:-:|:------|:-----:|:----:|:-----|
-| 1 | **Orchestrator** | 1 | No | Parallel data gathering coordinator |
-| 2 | **SkyScanAgent** | 1 | No | Flight search with ICAO lookup and distance estimation |
-| 3 | **StayFinderAgent** | 1 | No | Accommodation search via OpenStreetMap |
-| 4 | **PlacesAgent** | 1 | No | Attraction discovery with category filtering |
-| 5 | **PlannerAgent** | 2 | **Yes** | LLM-powered itinerary generation |
-| 6 | **CriticAgent** | 3 | No | Logical consistency validation |
-| 7 | **BudgetAgent** | 3 | No | Cost validation with currency conversion |
-| 8 | **LogisticsAgent** | 3 | No | Weather and timing validation |
-| 9 | **CompromiseAgent** | 4 | No | Minimum constraint relaxation |
+| # | Agent | Phase | LLM? | What it does |
+|:-:|:------|:-----:|:----:|:-------------|
+| 1 | **Orchestrator** | 1 | No | Geocodes once, shares context, dispatches all Phase 1 agents in parallel via `asyncio.gather` |
+| 2 | **SkyScanAgent** | 1 | No | ICAO airport lookup, OpenSky flight search, distance-based price/duration estimation fallback |
+| 3 | **StayFinderAgent** | 1 | No | OSM Overpass hotel search within bounding box, star rating and amenity parsing |
+| 4 | **PlacesAgent** | 1 | No | OpenTripMap radius search, category filtering, deduplication by name |
+| 5 | **PlannerAgent** | 2 | **Yes** | Structured prompt engineering, JSON repair pipeline, rule-based fallback, currency-aware cost calculation |
+| 6 | **CriticAgent** | 3 | No | 6 logical consistency checks (day count, time overlaps, activity hours, empty days, selections) |
+| 7 | **BudgetAgent** | 3 | No | Full cost breakdown with multi-currency conversion, tiered severity thresholds |
+| 8 | **LogisticsAgent** | 3 | No | Weather conflict detection, extreme temperature checks, activity density analysis |
+| 9 | **CompromiseAgent** | 4 | No | Minimum constraint relaxation with strategy escalation, budget-aware via BudgetAgent totals |
 
-Supporting components: **CritiqueOrchestrator** (Phase 3 fan-out), **ConsensusValidator** (query-conditioned scoring), **DeadlockMonitor** (3-method detection), **Pipeline** (routing rules orchestration).
+**Supporting components**: CritiqueOrchestrator (Phase 3 parallel fan-out), ConsensusValidator (query-conditioned scoring with dynamic threshold updates), DeadlockMonitor (3-method detection), Pipeline (routing rules and iteration orchestration).
 
 <br/>
 
@@ -215,7 +291,7 @@ streamlit run app.py
 | **Data Models** | Pydantic v2 | 20+ validated schemas across all phases |
 | **Async HTTP** | aiohttp + tenacity + aiolimiter | Retry logic, per-API rate limiting |
 | **Graph Analysis** | NetworkX | Conflict graph construction and cycle detection |
-| **Frontend** | Streamlit | Real-time thought stream, glassmorphism UI |
+| **Frontend** | Streamlit | Real-time agent thought stream |
 | **Maps** | Folium + Leaflet | Interactive maps with hotel/attraction markers |
 | **Charts** | Plotly | Convergence plots, violation analysis |
 | **Caching** | Custom disk cache | SHA-256 keyed, TTL-based expiry |
@@ -279,35 +355,13 @@ NexusTravel/
     │   └── schemas.py              # 20+ Pydantic v2 models
     │
     └── ui/
-        ├── styles.py               # Glassmorphism dark theme CSS
+        ├── styles.py               # Dark theme CSS
         ├── components.py           # Timeline, cards, thought stream
         └── map_builder.py          # Folium interactive maps
 ```
 
 <br/>
 
-## Research Novelty
-
-This project introduces **8 novel components** for multi-agent travel planning:
-
-1. **Multi-Method Deadlock Detection** -- Combines constraint oscillation tracking, score stagnation analysis, and conflict graph cycle detection (via NetworkX) for robust deadlock identification
-2. **Minimum Constraint Relaxation** -- Priority-ordered compromise strategies that find the least-disruptive modification to resolve deadlocks
-3. **Query-Conditioned Consensus** -- Validation severity dynamically adjusted based on user preferences (e.g., flexible budget reduces budget violation severity)
-4. **Dynamic Consensus Threshold Update** -- Consensus thresholds adjusted post-compromise to match relaxed constraints
-5. **Dual Routing Architecture** -- Distinct feedback loops for standard iterations (critique -> re-draft) vs deadlock iterations (compromise -> re-fetch -> re-plan)
-6. **Constraint Conflict Graphs** -- Directed graph modeling of inter-agent constraint dependencies with cycle detection
-7. **Explainable Compromise** -- Generated rationale with conflict cycle descriptions for transparency
-8. **Full Iteration Tracing** -- Per-iteration snapshots of plans, consensus scores, deadlock signals, and compromise actions
-
-<br/>
-
-## UI
-
-The frontend features a premium dark theme (`#09090b`) with glassmorphism cards, a real-time ChatGPT-style execution trace showing agent thoughts as they happen, a vertical timeline itinerary display, interactive Folium maps, and a dedicated Run Metrics tab with convergence plots for research analysis.
-
-<br/>
-
 <div align="center">
-
 
 </div>

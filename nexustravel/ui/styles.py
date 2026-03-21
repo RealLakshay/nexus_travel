@@ -7,6 +7,8 @@ AGENT_COLORS: dict[str, str] = {
     "coordinator": "#D29922",
     "budget": "#F85149",
     "validator": "#39D2C0",
+    "critic": "#39D2C0",
+    "logistics": "#F97316",
 }
 
 AGENT_NAMES: dict[str, str] = {
@@ -16,6 +18,8 @@ AGENT_NAMES: dict[str, str] = {
     "coordinator": "Coordinator",
     "budget": "Budget",
     "validator": "Validator",
+    "critic": "Critic",
+    "logistics": "Logistics",
 }
 
 PHASE_META: dict[str, tuple[str, str]] = {
@@ -67,6 +71,11 @@ section[data-testid="stSidebar"] button[data-testid="stSidebarCollapseButton"] s
     width: 20px !important;
     height: 20px !important;
 }
+
+/* Hide Streamlit error action links (Ask ChatGPT, Ask Google, Copy) */
+.stException [data-testid="stNotificationContentActions"] {display: none !important;}
+div[data-testid="stException"] a {display: none !important;}
+.stAlert a[href*="chatgpt"], .stAlert a[href*="google"] {display: none !important;}
 
 /* ── CSS Variables ─────────────────────────────────────────── */
 :root {

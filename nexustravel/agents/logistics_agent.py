@@ -26,7 +26,7 @@ _OUTDOOR_CATEGORIES = {"nature", "natural", "sports", "sport", "sightseeing", "a
 class LogisticsAgent(BaseAgent):
     """Validates weather-based timing constraints and activity feasibility."""
 
-    role = AgentRole.VALIDATOR
+    role = AgentRole.LOGISTICS
 
     def __init__(self, thought_stream: ThoughtStream) -> None:
         super().__init__(thought_stream)
@@ -73,7 +73,7 @@ class LogisticsAgent(BaseAgent):
                             f"during {forecast.condition} ({forecast.precipitation_pct:.0f}% rain)"
                         ),
                         severity=0.4,
-                        agent=AgentRole.VALIDATOR,
+                        agent=AgentRole.LOGISTICS,
                     ))
 
             if is_extreme_temp:
@@ -91,7 +91,7 @@ class LogisticsAgent(BaseAgent):
                     constraint_type=ConstraintType.TIME,
                     description=f"Day {day.date} has {len(day.activities)} activities - too packed",
                     severity=0.3,
-                    agent=AgentRole.VALIDATOR,
+                    agent=AgentRole.LOGISTICS,
                 ))
                 suggestions.append(f"Consider reducing activities on {day.date}")
 
@@ -124,7 +124,7 @@ class LogisticsAgent(BaseAgent):
         )
 
         return ValidationFeedback(
-            agent=AgentRole.VALIDATOR,
+            agent=AgentRole.LOGISTICS,
             verdict=verdict,
             violations=violations,
             suggestions=suggestions,

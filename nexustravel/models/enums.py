@@ -9,6 +9,8 @@ class AgentRole(str, Enum):
     ACTIVITIES = "activities"
     BUDGET = "budget"
     VALIDATOR = "validator"
+    CRITIC = "critic"
+    LOGISTICS = "logistics"
     COORDINATOR = "coordinator"
 
 

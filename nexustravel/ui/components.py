@@ -99,6 +99,8 @@ _AGENT_ICONS: dict[str, str] = {
     "coordinator": "\u25C8", # ◈
     "budget": "\u25B3",      # △
     "validator": "\u25C7",   # ◇
+    "critic": "\u25C7",      # ◇
+    "logistics": "\u2699",   # ⚙
 }
 
 

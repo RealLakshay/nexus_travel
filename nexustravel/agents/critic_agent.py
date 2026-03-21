@@ -23,7 +23,7 @@ from nexustravel.models.schemas import (
 class CriticAgent(BaseAgent):
     """Checks logical consistency: time overlaps, missing days, unrealistic scheduling."""
 
-    role = AgentRole.VALIDATOR
+    role = AgentRole.CRITIC
 
     def __init__(self, thought_stream: ThoughtStream) -> None:
         super().__init__(thought_stream)
@@ -45,7 +45,7 @@ class CriticAgent(BaseAgent):
                 constraint_type=ConstraintType.LOGICAL,
                 description=f"Expected {expected_days} days but got {len(itinerary.days)}",
                 severity=0.8,
-                agent=AgentRole.VALIDATOR,
+                agent=AgentRole.CRITIC,
             ))
 
         # Check 2: Time overlaps within each day
@@ -61,7 +61,7 @@ class CriticAgent(BaseAgent):
                             f"'{slots[i + 1].title}' starts {slots[i + 1].start_time}"
                         ),
                         severity=0.6,
-                        agent=AgentRole.VALIDATOR,
+                        agent=AgentRole.CRITIC,
                     ))
 
         # Check 3: Activities outside reasonable hours (before 6am or after 23:00)
@@ -72,14 +72,14 @@ class CriticAgent(BaseAgent):
                         constraint_type=ConstraintType.TIME,
                         description=f"Activity '{act.title}' starts too early ({act.start_time})",
                         severity=0.3,
-                        agent=AgentRole.VALIDATOR,
+                        agent=AgentRole.CRITIC,
                     ))
                 if act.end_time > "23:00":
                     violations.append(ConstraintViolation(
                         constraint_type=ConstraintType.TIME,
                         description=f"Activity '{act.title}' ends too late ({act.end_time})",
                         severity=0.3,
-                        agent=AgentRole.VALIDATOR,
+                        agent=AgentRole.CRITIC,
                     ))
 
         # Check 4: Empty days (no activities)
@@ -93,7 +93,7 @@ class CriticAgent(BaseAgent):
                 constraint_type=ConstraintType.AVAILABILITY,
                 description="No flight selected for the trip",
                 severity=0.7,
-                agent=AgentRole.VALIDATOR,
+                agent=AgentRole.CRITIC,
             ))
 
         # Check 6: No hotel selected
@@ -102,7 +102,7 @@ class CriticAgent(BaseAgent):
                 constraint_type=ConstraintType.AVAILABILITY,
                 description="No hotel selected for the trip",
                 severity=0.7,
-                agent=AgentRole.VALIDATOR,
+                agent=AgentRole.CRITIC,
             ))
 
         # Determine verdict
@@ -122,7 +122,7 @@ class CriticAgent(BaseAgent):
         )
 
         return ValidationFeedback(
-            agent=AgentRole.VALIDATOR,
+            agent=AgentRole.CRITIC,
             verdict=verdict,
             violations=violations,
             suggestions=suggestions,

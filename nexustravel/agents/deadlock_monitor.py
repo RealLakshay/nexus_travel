@@ -148,10 +148,10 @@ def _detect_cycles(
     # Build edges from violations: if agent A's violation affects agent B's domain
     agent_domain = {
         ConstraintType.BUDGET: AgentRole.BUDGET,
-        ConstraintType.TIME: AgentRole.VALIDATOR,
+        ConstraintType.TIME: AgentRole.CRITIC,
         ConstraintType.PREFERENCE: AgentRole.ACTIVITIES,
         ConstraintType.AVAILABILITY: AgentRole.FLIGHTS,
-        ConstraintType.LOGICAL: AgentRole.VALIDATOR,
+        ConstraintType.LOGICAL: AgentRole.CRITIC,
     }
 
     for fb in consensus.feedbacks:
