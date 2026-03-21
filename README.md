@@ -1,7 +1,5 @@
 <div align="center">
 
-<div align="center">
-
 # NexusTravel
 
 ### Multi-Agent AI Travel Planner with Deadlock Detection & Compromise Resolution
@@ -362,6 +360,5 @@ NexusTravel/
 
 <br/>
 
-<div align="center">
 
 </div>
