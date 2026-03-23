@@ -34,12 +34,8 @@ class OverpassClient(BaseAPIClient):
 
     async def query(self, overpass_ql: str) -> dict[str, Any]:
         """Execute a raw Overpass QL query."""
-        data = await self.post(
-            "interpreter",
-            json_body=None,
-        )
-        # Overpass expects form-encoded, not JSON; use _request directly
-        return data
+        # Overpass expects form-encoded POST payload (`data=...`).
+        return await self._raw_query(overpass_ql)
 
     async def _raw_query(self, overpass_ql: str) -> dict[str, Any]:
         """Execute Overpass QL via form-encoded POST."""

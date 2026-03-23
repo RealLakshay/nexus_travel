@@ -1,21 +1,22 @@
-"""SkyScan agent -searches flights using Nominatim + OpenSky.
+"""SkyScan agent - searches flights using Nominatim + ADSB.lol.
 
-When OpenSky returns no results (future dates, API limits), generates
-distance-based flight estimates using geocoded airport coordinates.
+When live ADSB data cannot yield route candidates, generates distance-based
+flight estimates using geocoded airport coordinates.
 """
 
 from __future__ import annotations
 
 import math
 import random
+import hashlib
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from nexustravel.agents.base_agent import BaseAgent
 from nexustravel.agents.thought_stream import ThoughtStream
+from nexustravel.apis.adsb import ADSBLolClient
 from nexustravel.apis.nominatim import NominatimClient
-from nexustravel.apis.opensky import OpenSkyClient
-from nexustravel.models.enums import AgentRole, Phase
+from nexustravel.models.enums import AgentRole
 from nexustravel.models.schemas import FlightOption, GeoLocation, TravelQuery
 
 # Known airlines per route region (for realistic estimates)
@@ -84,7 +85,7 @@ class SkyScanAgent(BaseAgent):
 
     def __init__(self, thought_stream: ThoughtStream) -> None:
         super().__init__(thought_stream)
-        self._opensky = OpenSkyClient()
+        self._adsb = ADSBLolClient()
         self._nominatim = NominatimClient()
 
     async def execute(
@@ -92,10 +93,10 @@ class SkyScanAgent(BaseAgent):
     ) -> list[FlightOption]:
         self.emit_thought("Looking up airports for origin and destination...")
 
-        async with self._opensky, self._nominatim:
+        async with self._adsb, self._nominatim:
             # Resolve ICAO codes
-            origin_icaos = self._opensky.icao_for_city(query.origin)
-            dest_icaos = self._opensky.icao_for_city(query.destination)
+            origin_icaos = self._adsb.icao_for_city(query.origin)
+            dest_icaos = self._adsb.icao_for_city(query.destination)
 
             # Geocode both cities for distance calculation
             origin_geo = context.get("origin_geo")
@@ -117,39 +118,40 @@ class SkyScanAgent(BaseAgent):
                     detail="City not in ICAO lookup table",
                 )
 
-            # Try OpenSky first (works for recent/past dates)
+            # Try ADSB.lol live traffic first
             all_flights: list[FlightOption] = []
-            if origin_icaos and dest_icaos:
+            if origin_geo and dest_geo:
                 self.emit_thought(
-                    f"Querying OpenSky: {origin_icaos[0]} -> {dest_icaos[0]}...",
+                    "Querying ADSB.lol live traffic...",
                     detail=f"Date: {query.start_date}",
                 )
-                for o_icao in origin_icaos[:2]:
-                    for d_icao in dest_icaos[:2]:
-                        try:
-                            flights = await self._opensky.search_flights(
-                                o_icao, d_icao, query.start_date
-                            )
-                            all_flights.extend(flights)
-                        except Exception as exc:
-                            # OpenSky returns 404 for future dates - expected
-                            exc_str = str(exc)
-                            if "404" in exc_str or "Not Found" in exc_str:
-                                self.emit_thought(
-                                    f"OpenSky has no data for {o_icao} to {d_icao} (future date)",
-                                    detail="Will use distance-based estimates",
-                                )
-                            else:
-                                self.emit_thought(
-                                    f"OpenSky unavailable for {o_icao} to {d_icao}",
-                                    is_error=True,
-                                    detail=f"Reason: {type(exc).__name__}",
-                                )
+                try:
+                    all_flights = await self._adsb.search_flights(
+                        origin_geo=origin_geo,
+                        dest_geo=dest_geo,
+                        departure_date=query.start_date,
+                        origin_code=(
+                            origin_icaos[0]
+                            if origin_icaos
+                            else query.origin[:3].upper()
+                        ),
+                        dest_code=(
+                            dest_icaos[0]
+                            if dest_icaos
+                            else query.destination[:3].upper()
+                        ),
+                    )
+                except Exception as exc:
+                    self.emit_thought(
+                        "ADSB.lol unavailable - falling back to estimates",
+                        is_error=True,
+                        detail=f"Reason: {type(exc).__name__}",
+                    )
 
             # Fallback: generate distance-based estimates
             if not all_flights and origin_geo and dest_geo:
                 self.emit_thought(
-                    "OpenSky returned no results (future date or API limit) -generating estimates...",
+                    "ADSB.lol returned no route candidates - generating estimates...",
                     detail="Using geocoded distance + known airline data",
                 )
                 all_flights = self._generate_estimates(
@@ -192,8 +194,12 @@ class SkyScanAgent(BaseAgent):
         region = _ICAO_REGION.get(dest_code[0], "default")
         airlines = _AIRLINES.get(region, _AIRLINES["default"])
 
-        # Use a seeded RNG for reproducibility per route+date
-        seed = hash(f"{origin_code}-{dest_code}-{query.start_date}")
+        # Use a stable hash to keep behavior deterministic across processes
+        seed_input = f"{origin_code}-{dest_code}-{query.start_date.isoformat()}"
+        seed = int(
+            hashlib.sha256(seed_input.encode("utf-8")).hexdigest()[:16],
+            16,
+        )
         rng = random.Random(seed)
 
         flights: list[FlightOption] = []

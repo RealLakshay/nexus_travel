@@ -43,19 +43,56 @@ class PlacesAgent(BaseAgent):
                 return []
 
             # Build kinds filter from preferences
-            interests = query.preferences.get("interests", [])
+            interests = list(query.preferences.get("interests", []))
+            broaden_search = bool(query.preferences.get("broaden_search", False))
+            if broaden_search:
+                expanded = set(interests) | {
+                    "interesting_places",
+                    "museums",
+                    "historic",
+                    "natural",
+                    "architecture",
+                    "cultural",
+                }
+                interests = sorted(expanded)
+
             kinds = ",".join(interests) if interests else "interesting_places"
+            radius = 15000 if broaden_search else 10000
+            limit = 80 if broaden_search else 50
 
             self.emit_thought(
                 f"Searching attractions near {query.destination}...",
-                detail=f"Categories: {kinds}",
+                detail=(
+                    f"Categories: {kinds}"
+                    f"{' (broadened)' if broaden_search else ''}"
+                ),
             )
+
+            if not self._otm.is_configured():
+                self.emit_thought(
+                    "OpenTripMap API key not configured, skipping attractions.",
+                    detail="Set OPENTRIPMAP_API_KEY in .env to enable this source.",
+                    is_complete=True,
+                )
+                return []
 
             try:
                 attractions = await self._otm.search_radius(
-                    geo.lat, geo.lon, radius=10000, kinds=kinds, limit=50
+                    geo.lat,
+                    geo.lon,
+                    radius=radius,
+                    kinds=kinds,
+                    limit=limit,
                 )
             except Exception as exc:
+                message = str(exc)
+                if "401" in message or "Unauthorized" in message:
+                    self.emit_thought(
+                        "OpenTripMap rejected the API key (401), skipping attractions.",
+                        detail="Update OPENTRIPMAP_API_KEY in .env with a valid key.",
+                        is_complete=True,
+                    )
+                    return []
                 self.emit_thought(
                     f"OpenTripMap error: {exc}",
                     is_error=True,

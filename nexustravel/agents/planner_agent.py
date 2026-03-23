@@ -11,13 +11,13 @@ from nexustravel.apis.ollama_client import OllamaClient
 from nexustravel.models.enums import AgentRole, Phase, MealType
 from nexustravel.models.schemas import (
     ActivitySlot,
+    CurrencyRate,
     DayPlan,
     FlightOption,
     HotelOption,
     Itinerary,
     Phase1Result,
     TravelQuery,
-    WeatherForecast,
 )
 
 
@@ -167,6 +167,8 @@ class PlannerAgent(BaseAgent):
         critique_feedback: str | None = None,
     ) -> str:
         nights = (query.end_date - query.start_date).days
+        max_activities = int(query.preferences.get("max_activities_per_day", 3))
+        max_activities = max(1, min(max_activities, 5))
         attractions_summary = "\n".join(
             f"- {a.name} ({a.category}): {a.description[:60]}"
             for a in phase1.attractions[:15]
@@ -208,6 +210,7 @@ class PlannerAgent(BaseAgent):
             f"Plan a {nights}-day trip: {query.origin} to {query.destination}.\n"
             f"Dates: {query.start_date} to {query.end_date}. "
             f"Budget: {budget_str} {query.currency}. Travelers: {query.travelers}.\n"
+            f"Maximum activities per full day: {max_activities}.\n"
             f"Flight: {flight_info}. Hotel: {hotel_info}.\n\n"
             f"Attractions:\n{attractions_summary}\n\n"
             f"Weather:\n{weather_summary}\n\n"
@@ -242,6 +245,8 @@ class PlannerAgent(BaseAgent):
         attr_idx = 0
 
         num_days = (query.end_date - query.start_date).days
+        max_activities_per_day = int(query.preferences.get("max_activities_per_day", 3))
+        max_activities_per_day = max(1, min(max_activities_per_day, 5))
         for day_num in range(num_days):
             current_date = query.start_date + timedelta(days=day_num)
             weather = weather_map.get(current_date)
@@ -275,9 +280,9 @@ class PlannerAgent(BaseAgent):
                     location=hotel.name if hotel else query.destination,
                 ))
             else:
-                # Full day: 3 activities
+                # Full day: configurable number of activities
                 times = [("09:00", "11:00"), ("13:00", "15:00"), ("16:00", "18:00")]
-                for start, end in times:
+                for start, end in times[:max_activities_per_day]:
                     if attr_idx < len(attractions):
                         a = attractions[attr_idx]
                         # Skip outdoor if rainy
@@ -314,10 +319,15 @@ class PlannerAgent(BaseAgent):
         )
 
     def _calculate_cost(
-        self, itinerary: Itinerary, query: TravelQuery,
-        currency_rates: list | None = None,
+        self,
+        itinerary: Itinerary,
+        query: TravelQuery,
+        currency_rates: list[CurrencyRate] | None = None,
     ) -> float:
-        """Calculate total cost converted to the budget currency."""
+        """Calculate total cost in budget currency.
+
+        Mirrors BudgetAgent's formula to keep UI totals and validation aligned.
+        """
         budget_currency = query.currency
 
         # Build rate lookup: base=budget_currency, target->rate
@@ -336,19 +346,26 @@ class PlannerAgent(BaseAgent):
             return amount  # fallback: assume 1:1
 
         nights = (query.end_date - query.start_date).days
+        travelers = query.travelers
         flight_cost = (
-            convert(itinerary.selected_flight.price, itinerary.selected_flight.currency)
+            convert(
+                itinerary.selected_flight.price,
+                itinerary.selected_flight.currency,
+            ) * travelers
             if itinerary.selected_flight else 0
         )
         hotel_cost = (
             convert(
                 itinerary.selected_hotel.price_per_night * nights,
                 itinerary.selected_hotel.currency,
-            )
+            ) * travelers
             if itinerary.selected_hotel else 0
         )
         activity_cost = sum(
-            convert(a.cost, a.currency)
+            convert(a.cost, a.currency) * travelers
             for day in itinerary.days for a in day.activities
         )
-        return round((flight_cost + hotel_cost + activity_cost) * query.travelers, 2)
+        meal_estimate_usd = 30.0 * nights * travelers
+        meal_estimate = convert(meal_estimate_usd, "USD")
+
+        return round(flight_cost + hotel_cost + activity_cost + meal_estimate, 2)

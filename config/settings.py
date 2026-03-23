@@ -27,6 +27,7 @@ class Settings(BaseSettings):
     # ── Per-API rate limits (requests per second) ───────────
     rate_limit_ollama: float = 5.0
     rate_limit_nominatim: float = 1.0
+    rate_limit_adsb: float = 2.0
     rate_limit_opensky: float = 1.0
     rate_limit_overpass: float = 2.0
     rate_limit_opentripmap: float = 5.0
@@ -34,6 +35,7 @@ class Settings(BaseSettings):
     rate_limit_frankfurter: float = 5.0
 
     # ── API keys / config ───────────────────────────────────
+    adsb_base_url: str = "https://api.adsb.lol"
     opentripmap_api_key: str = ""
     nominatim_user_agent: str = "NexusTravel/1.0 (academic research)"
 

@@ -69,7 +69,9 @@ class CompromiseAgent(BaseAgent):
         itinerary: Itinerary = context["itinerary"]
         phase1: Phase1Result = context["phase1"]
         # Strategies already tried in previous compromise iterations
-        tried_strategies: set[str] = context.get("tried_strategies", set())
+        tried_strategies: set[str] = set(
+            context.get("tried_strategies", set())
+        )
 
         currency = itinerary.query.currency
 
@@ -96,6 +98,8 @@ class CompromiseAgent(BaseAgent):
             Phase.COMPROMISE,
         )
 
+        proposed_now: set[str] = set()
+
         for violation in blocking:
             strategies = _STRATEGY_PRIORITY.get(
                 violation.constraint_type,
@@ -107,23 +111,29 @@ class CompromiseAgent(BaseAgent):
             if violation.constraint_type == ConstraintType.BUDGET:
                 budget = itinerary.query.budget
                 if budget_total > budget * 3:
-                    self.emit_thought(
-                        f"Budget gap is massive ({currency} {budget_total:.0f} vs "
-                        f"{currency} {budget:.0f}) - escalating to budget relaxation",
-                        Phase.COMPROMISE,
-                    )
-                    strategies = [CompromiseStrategy.RELAX_BUDGET]
-                else:
-                    # Filter out strategies already tried in previous iterations
-                    remaining = [
-                        s for s in strategies
-                        if s.value not in tried_strategies
-                    ]
-                    if remaining:
-                        strategies = remaining
-                    # If all tried, escalate to next untried
-                    elif CompromiseStrategy.RELAX_BUDGET.value not in tried_strategies:
+                    if (
+                        CompromiseStrategy.RELAX_BUDGET.value
+                        not in tried_strategies
+                        and CompromiseStrategy.RELAX_BUDGET.value
+                        not in proposed_now
+                    ):
+                        self.emit_thought(
+                            f"Budget gap is massive ({currency} {budget_total:.0f} vs "
+                            f"{currency} {budget:.0f}) - escalating to budget relaxation",
+                            Phase.COMPROMISE,
+                        )
                         strategies = [CompromiseStrategy.RELAX_BUDGET]
+                    else:
+                        strategies = []
+
+            # Filter out strategies already used in prior iterations and
+            # those already proposed for this iteration.
+            strategies = [
+                s for s in strategies
+                if s.value not in tried_strategies and s.value not in proposed_now
+            ]
+            if not strategies:
+                continue
 
             action = None
             for strategy in strategies:
@@ -136,8 +146,58 @@ class CompromiseAgent(BaseAgent):
 
             if action:
                 actions.append(action)
+                proposed_now.add(action.strategy.value)
                 self.emit_thought(
                     f"Proposed: {action.strategy.value} - {action.description}",
+                    Phase.COMPROMISE,
+                )
+
+        # If no novel strategy is available from violation-mapped priorities,
+        # choose one untried global fallback so iterations keep progressing
+        # without repeating the same compromise action.
+        if not actions:
+            fallback: CompromiseAction | None = None
+            fallback_order = [
+                CompromiseStrategy.RELAX_BUDGET,
+                CompromiseStrategy.SHIFT_DATES,
+                CompromiseStrategy.DOWNGRADE,
+                CompromiseStrategy.DROP_ACTIVITY,
+                CompromiseStrategy.SUBSTITUTE,
+            ]
+            for strategy in fallback_order:
+                if (
+                    strategy.value in tried_strategies
+                    or strategy.value in proposed_now
+                ):
+                    continue
+                constraint = (
+                    ConstraintType.BUDGET
+                    if strategy in (
+                        CompromiseStrategy.RELAX_BUDGET,
+                        CompromiseStrategy.DOWNGRADE,
+                    )
+                    else ConstraintType.AVAILABILITY
+                    if strategy == CompromiseStrategy.SHIFT_DATES
+                    else ConstraintType.PREFERENCE
+                )
+                fallback = self._propose_action(
+                    strategy,
+                    constraint,
+                    "Escalation fallback",
+                    itinerary,
+                    phase1,
+                    currency,
+                    budget_total,
+                )
+                if fallback:
+                    break
+
+            if fallback:
+                actions.append(fallback)
+                proposed_now.add(fallback.strategy.value)
+                self.emit_thought(
+                    f"Proposed fallback: {fallback.strategy.value} - "
+                    f"{fallback.description}",
                     Phase.COMPROMISE,
                 )
 

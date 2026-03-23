@@ -208,6 +208,21 @@ def _render_run_metrics(
     curr = query.currency
     history = result.history
 
+    # Build rate lookup for consistent converted cost rendering.
+    rate_map: dict[str, float] = {curr: 1.0}
+    for r in result.phase1.currency_rates:
+        if r.base == curr:
+            rate_map[r.target] = r.rate
+        elif r.target == curr and r.rate:
+            rate_map[r.base] = 1.0 / r.rate
+
+    def to_budget_currency(amount: float, from_curr: str) -> float:
+        if from_curr == curr:
+            return amount
+        if from_curr in rate_map:
+            return amount / rate_map[from_curr]
+        return amount
+
     # ── 1. Convergence Overview ──
     st.markdown("#### Convergence")
     c1, c2, c3, c4 = st.columns(4)
@@ -321,6 +336,27 @@ def _render_run_metrics(
 
     # ── 7. Budget Breakdown ──
     st.markdown("#### Budget Analysis")
+    travelers = query.travelers
+    flight_cost = 0.0
+    if result.itinerary.selected_flight:
+        flight_cost = to_budget_currency(
+            result.itinerary.selected_flight.price,
+            result.itinerary.selected_flight.currency,
+        ) * travelers
+
+    hotel_cost = 0.0
+    if result.itinerary.selected_hotel:
+        hotel_cost = to_budget_currency(
+            result.itinerary.selected_hotel.price_per_night * nights,
+            result.itinerary.selected_hotel.currency,
+        ) * travelers
+
+    activity_cost = sum(
+        to_budget_currency(act.cost, act.currency) * travelers
+        for day in result.itinerary.days for act in day.activities
+    )
+    meal_estimate = to_budget_currency(30.0 * nights * travelers, "USD")
+
     b1, b2 = st.columns(2)
     with b1:
         st.metric("Input Budget", f"{curr} {query.budget:.0f}")
@@ -330,22 +366,10 @@ def _render_run_metrics(
         label = "Over" if diff > 0 else "Under"
         st.metric(f"Budget {label}", f"{curr} {abs(diff):.0f} ({abs(pct):.0f}%)")
     with b2:
-        if result.itinerary.selected_flight:
-            st.markdown(
-                f"- **Flight**: {result.itinerary.selected_flight.currency} "
-                f"{result.itinerary.selected_flight.price:.0f}"
-            )
-        if result.itinerary.selected_hotel:
-            h = result.itinerary.selected_hotel
-            st.markdown(
-                f"- **Hotel**: {h.currency} {h.price_per_night:.0f}/night "
-                f"× {nights} nights = {h.currency} {h.price_per_night * nights:.0f}"
-            )
-        activity_total = sum(
-            act.cost for day in result.itinerary.days for act in day.activities
-        )
-        if activity_total > 0:
-            st.markdown(f"- **Activities**: {curr} {activity_total:.0f}")
+        st.markdown(f"- **Flight (converted)**: {curr} {flight_cost:.0f}")
+        st.markdown(f"- **Hotel (converted)**: {curr} {hotel_cost:.0f}")
+        st.markdown(f"- **Activities (converted)**: {curr} {activity_cost:.0f}")
+        st.markdown(f"- **Meals estimate**: {curr} {meal_estimate:.0f}")
 
     # ── 8. Exchange Rates Used ──
     if result.phase1.currency_rates:
@@ -485,7 +509,8 @@ if submitted:
 
     result: PipelineResult = holder["result"]
     st.session_state["pipeline_result"] = result
-    st.session_state["query"] = query
+    # Keep UI metrics aligned with final (possibly compromised) itinerary.
+    st.session_state["query"] = result.query
     st.session_state["thought_history"] = all_thoughts
 
     st.markdown("---")

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 
 from config.settings import settings
@@ -47,6 +47,7 @@ class OpenMeteoClient(BaseAPIClient):
 
     BASE_URL = "https://api.open-meteo.com/v1"
     RATE_LIMIT: float = settings.rate_limit_open_meteo
+    MAX_FORECAST_DAYS = 16
 
     async def get_forecast(
         self,
@@ -58,14 +59,38 @@ class OpenMeteoClient(BaseAPIClient):
         location_name: str = "",
     ) -> list[WeatherForecast]:
         """Fetch daily weather forecast for a location and date range."""
+        today = date.today()
+        max_supported_date = today + timedelta(days=self.MAX_FORECAST_DAYS - 1)
+        effective_start = max(start_date, today)
+        effective_end = min(end_date, max_supported_date)
+
+        if effective_start > effective_end:
+            log.info(
+                "Open-Meteo: requested range %s to %s outside supported window %s to %s",
+                start_date,
+                end_date,
+                today,
+                max_supported_date,
+            )
+            return []
+
+        if effective_start != start_date or effective_end != end_date:
+            log.info(
+                "Open-Meteo: clamped weather range from %s..%s to %s..%s",
+                start_date,
+                end_date,
+                effective_start,
+                effective_end,
+            )
+
         data: dict[str, Any] = await self.get(
             "forecast",
             params={
                 "latitude": str(lat),
                 "longitude": str(lon),
                 "daily": "temperature_2m_max,temperature_2m_min,weathercode,precipitation_probability_max",
-                "start_date": start_date.isoformat(),
-                "end_date": end_date.isoformat(),
+                "start_date": effective_start.isoformat(),
+                "end_date": effective_end.isoformat(),
                 "timezone": "auto",
             },
         )

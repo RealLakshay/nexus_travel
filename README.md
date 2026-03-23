@@ -94,6 +94,7 @@ Traditional AI travel planners generate a single itinerary and call it done. Whe
 ### Compromise Resolution
 - Minimum constraint relaxation strategy
 - Priority-ordered compromise actions per constraint type
+- Cross-iteration strategy memory (avoids repeating already-tried compromises)
 - Dynamic consensus threshold adjustment
 - Full re-fetch of API data with modified parameters
 
@@ -119,9 +120,9 @@ The **Orchestrator** geocodes the destination once using Nominatim (with a built
 
 | Agent | API | What it does |
 |:------|:----|:-------------|
-| **SkyScanAgent** | OpenSky Network | Looks up ICAO codes for origin/destination airports, queries OpenSky for real departures/arrivals. Falls back to distance-based flight estimates (price = $0.10/km, duration from distance) when OpenSky returns no results for future dates. Sorts by price. |
+| **SkyScanAgent** | ADSB.lol | Looks up ICAO codes for origin/destination airports, queries ADSB.lol live traffic near origin, and converts route-aligned aircraft into flight candidates (estimated duration/price). Falls back to distance-based flight estimates when live data cannot yield route matches. Sorts by price. |
 | **StayFinderAgent** | OSM Overpass | Uses the geocoded bounding box to query OpenStreetMap for hotels, hostels, and apartments. Parses OSM tags for star ratings, amenities, and estimates prices from stars. |
-| **PlacesAgent** | OpenTripMap | Searches within a radius of the destination coordinates. Filters by user interest categories (museums, historic, nature, etc.). Fetches details and deduplicates by name. |
+| **PlacesAgent** | OpenTripMap | Searches within a radius of the destination coordinates. Filters by user interest categories (museums, historic, nature, etc.). When compromise sets `broaden_search`, expands categories + search radius/limit. Fetches details and deduplicates by name. |
 | **Weather** | Open-Meteo | Fetches daily forecasts for the destination coordinates and trip date range. Returns high/low temps, conditions, precipitation %. |
 | **Currency** | Frankfurter | Fetches live exchange rates from the user's currency to common currencies (USD, EUR, GBP, JPY, INR). Used for multi-currency cost validation. |
 
@@ -141,9 +142,9 @@ The **PlannerAgent** handles flight and hotel selection deterministically, then 
 
 **JSON repair pipeline**: The raw LLM response goes through: strip markdown fences -> truncate trailing text -> remove `//` comments -> fix unquoted keys -> balance brackets -> remove trailing commas -> Pydantic validation. Retries up to 3 times with temperature bump (+0.1 per attempt) on parse failure.
 
-**Rule-based fallback**: If the LLM times out or produces unparseable output after 3 retries, a deterministic fallback generates the itinerary: Day 1 arrival + 1 activity, middle days 3 activities each (09:00-11:00, 13:00-15:00, 16:00-18:00), last day check-out + departure. Weather-aware: skips outdoor activities on rainy days (>50% precipitation).
+**Rule-based fallback**: If the LLM times out or produces unparseable output after 3 retries, a deterministic fallback generates the itinerary: Day 1 arrival + 1 activity, middle days use configurable activity caps (`max_activities_per_day`, default 3), last day check-out + departure. Weather-aware: skips outdoor activities on rainy days (>50% precipitation).
 
-**Cost calculation**: All costs (flights, hotel, activities) are converted to the user's budget currency using Phase 1 exchange rates before summing.
+**Cost calculation**: All costs (flights, hotel, activities, meal estimate at $30/day/person) are converted to the user's budget currency using Phase 1 exchange rates before summing. This matches the BudgetAgent validation formula.
 
 ---
 
@@ -175,7 +176,7 @@ The pipeline checks if consensus was reached. If not, it enters the resolution p
 | **Score Stagnation** | Checks last 2-3 consensus scores. If maximum improvement < 0.02, the system is stagnant. |
 | **Conflict Graph Cycles** | Builds a NetworkX directed graph where edges represent cross-domain constraint violations. Uses `nx.simple_cycles()` to detect circular dependencies. |
 
-When deadlock is confirmed, the **CompromiseAgent** selects the least-disruptive relaxation strategy. It tracks previously tried strategies across iterations and escalates when earlier approaches didn't work:
+When deadlock is confirmed, the **CompromiseAgent** selects the least-disruptive relaxation strategy. It tracks previously tried strategies across iterations, avoids repeating already-used strategies, and escalates when earlier approaches didn't work:
 
 | Constraint | Strategy Priority (least to most disruptive) |
 |:-----------|:----------------------------------------------|
@@ -188,7 +189,7 @@ For massive budget gaps (>3x over budget), the agent skips incremental strategie
 
 After compromise:
 1. Consensus thresholds are dampened (e.g., RELAX_BUDGET -> budget severity \* 0.6)
-2. The query is modified via `model_copy(update=...)` (e.g., increased budget, `max_hotel_price` set)
+2. The query is modified via `model_copy(update=...)` (e.g., increased budget, `max_hotel_price` set, `max_activities_per_day`, `broaden_search`, shifted dates)
 3. Phase 1 re-runs with modified parameters (genuinely new API data)
 4. Phase 2 re-runs with fresh data + critique context
 
@@ -227,9 +228,9 @@ This ensures the next consensus evaluation uses relaxed expectations matching th
 | # | Agent | Phase | LLM? | What it does |
 |:-:|:------|:-----:|:----:|:-------------|
 | 1 | **Orchestrator** | 1 | No | Geocodes once, shares context, dispatches all Phase 1 agents in parallel via `asyncio.gather` |
-| 2 | **SkyScanAgent** | 1 | No | ICAO airport lookup, OpenSky flight search, distance-based price/duration estimation fallback |
+| 2 | **SkyScanAgent** | 1 | No | ICAO airport lookup, ADSB.lol live traffic route-candidate extraction, distance-based price/duration estimation fallback |
 | 3 | **StayFinderAgent** | 1 | No | OSM Overpass hotel search within bounding box, star rating and amenity parsing |
-| 4 | **PlacesAgent** | 1 | No | OpenTripMap radius search, category filtering, deduplication by name |
+| 4 | **PlacesAgent** | 1 | No | OpenTripMap radius search, category filtering, compromise-aware broadened search, deduplication by name |
 | 5 | **PlannerAgent** | 2 | **Yes** | Structured prompt engineering, JSON repair pipeline, rule-based fallback, currency-aware cost calculation |
 | 6 | **CriticAgent** | 3 | No | 6 logical consistency checks (day count, time overlaps, activity hours, empty days, selections) |
 | 7 | **BudgetAgent** | 3 | No | Full cost breakdown with multi-currency conversion, tiered severity thresholds |
@@ -270,6 +271,8 @@ Create a `.env` file in the project root:
 OPENTRIPMAP_API_KEY=your_api_key_here
 OLLAMA_BASE_URL=http://localhost:11434
 OLLAMA_MODEL=mistral
+# Optional (default shown):
+# ADSB_BASE_URL=https://api.adsb.lol
 ```
 
 ### Run
@@ -299,7 +302,7 @@ streamlit run app.py
 
 | API | Data | Rate Limit |
 |:----|:-----|:-----------|
-| [OpenSky Network](https://opensky-network.org) | Live flight data | 1 req/s |
+| [ADSB.lol](https://api.adsb.lol/docs) | Live ADS-B traffic (used for flight candidate extraction) | 2 req/s |
 | [OSM Overpass](https://overpass-api.de) | Hotel/accommodation data | 2 req/s |
 | [OpenTripMap](https://opentripmap.io) | Points of interest | 5 req/s |
 | [Open-Meteo](https://open-meteo.com) | Weather forecasts | 5 req/s |
@@ -323,7 +326,7 @@ NexusTravel/
 └── nexustravel/
     ├── agents/
     │   ├── orchestrator.py         # Phase 1: Parallel data gathering
-    │   ├── skyscan_agent.py        # Phase 1: Flights (OpenSky)
+    │   ├── skyscan_agent.py        # Phase 1: Flights (ADSB.lol + fallback estimates)
     │   ├── stayfinder_agent.py     # Phase 1: Hotels (Overpass)
     │   ├── places_agent.py         # Phase 1: Attractions (OpenTripMap)
     │   ├── planner_agent.py        # Phase 2: LLM itinerary generation
@@ -340,9 +343,10 @@ NexusTravel/
     │
     ├── apis/
     │   ├── base_client.py          # Async HTTP: retry, rate limit, cache
+    │   ├── adsb.py                 # Flight data (ADSB.lol v2 point API)
     │   ├── ollama_client.py        # LLM wrapper with JSON repair
     │   ├── nominatim.py            # Geocoding (30+ city corrections)
-    │   ├── opensky.py              # Flight data
+    │   ├── opensky.py              # Legacy/alternative flight API client
     │   ├── overpass.py             # Hotel data (OSM)
     │   ├── opentripmap.py          # Attraction data
     │   ├── open_meteo.py           # Weather forecasts

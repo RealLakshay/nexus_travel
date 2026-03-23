@@ -148,14 +148,25 @@ class Orchestrator:
         if not geo:
             return []
 
-        async with OpenMeteoClient() as meteo:
-            forecasts = await meteo.get_forecast(
-                geo.lat,
-                geo.lon,
-                query.start_date,
-                query.end_date,
-                location_name=query.destination,
+        try:
+            async with OpenMeteoClient() as meteo:
+                forecasts = await meteo.get_forecast(
+                    geo.lat,
+                    geo.lon,
+                    query.start_date,
+                    query.end_date,
+                    location_name=query.destination,
+                )
+        except Exception as exc:
+            self._stream.emit(
+                agent=AgentRole.COORDINATOR,
+                phase=Phase.DATA_GATHERING,
+                message=f"Weather data unavailable: {exc}",
+                is_error=True,
+                is_complete=True,
             )
+            log.error("Weather fetch failed: %s", exc, exc_info=exc)
+            return []
         self._stream.emit(
             agent=AgentRole.COORDINATOR,
             phase=Phase.DATA_GATHERING,

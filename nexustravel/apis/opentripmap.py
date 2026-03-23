@@ -25,6 +25,13 @@ _CATEGORY_MAP: dict[str, str] = {
     "other": "other",
 }
 
+_PLACEHOLDER_KEYS = {
+    "",
+    "your_opentripmap_key_here",
+    "opentripmap_api_key_here",
+    "replace_with_opentripmap_key",
+}
+
 
 class OpenTripMapClient(BaseAPIClient):
     """OpenTripMap places API client.
@@ -39,6 +46,11 @@ class OpenTripMapClient(BaseAPIClient):
     def __init__(self) -> None:
         super().__init__()
         self._api_key = settings.opentripmap_api_key
+
+    def is_configured(self) -> bool:
+        """Return True when a non-placeholder API key is configured."""
+        key = self._api_key.strip()
+        return key.lower() not in _PLACEHOLDER_KEYS
 
     def _params(self, extra: dict[str, str] | None = None) -> dict[str, str]:
         p = {"apikey": self._api_key}

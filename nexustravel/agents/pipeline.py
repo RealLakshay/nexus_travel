@@ -15,6 +15,7 @@ Architecture (4 Phases):
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Any
 
 from config.settings import settings
@@ -324,6 +325,17 @@ class Pipeline:
                 pref_updates["broaden_search"] = True
                 self._emit(
                     "Modified constraint: broadened attraction search",
+                    Phase.COMPROMISE,
+                )
+
+            elif action.strategy == CompromiseStrategy.SHIFT_DATES:
+                trip_len = max((query.end_date - query.start_date).days, 1)
+                shifted_start = query.start_date + timedelta(days=1)
+                updates["start_date"] = shifted_start
+                updates["end_date"] = shifted_start + timedelta(days=trip_len)
+                self._emit(
+                    f"Modified constraint: shifted travel window to "
+                    f"{updates['start_date']} -> {updates['end_date']}",
                     Phase.COMPROMISE,
                 )
 
