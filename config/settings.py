@@ -11,12 +11,15 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    # ── Ollama ──────────────────────────────────────────────
+    # ── Ollama (local LLM) ────────────────────────────────────
     ollama_base_url: str = "http://localhost:11434"
     ollama_model: str = "mistral"
     ollama_timeout: float = 300.0
-    ollama_max_tokens: int = 4096
+    ollama_max_tokens: int = 8192
     ollama_temperature: float = 0.7
+
+    # ── Groq Cloud LLM ───────────────────────────────────────
+    groq_api_key: str = ""
 
     # ── HTTP defaults ───────────────────────────────────────
     http_timeout: float = 180.0

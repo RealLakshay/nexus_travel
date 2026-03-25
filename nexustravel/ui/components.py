@@ -386,7 +386,7 @@ def render_selected_flight_hotel(itinerary: Itinerary) -> None:
                 f'<div style="color:var(--text-secondary);font-size:0.88rem;">'
                 f'{_esc(f.origin)} to {_esc(f.destination)} / {stops}</div>'
                 f'<div class="card-price" style="color:{color};margin-top:10px;">'
-                f'{f.currency} {f.price:.0f}</div></div>',
+                f'{curr} {f.price:.0f}</div></div>',
                 unsafe_allow_html=True,
             )
         else:
@@ -405,8 +405,8 @@ def render_selected_flight_hotel(itinerary: Itinerary) -> None:
                 f'<div style="color:var(--text-secondary);font-size:0.88rem;">'
                 f'{h.accommodation_type.value.title()}{rating}</div>'
                 f'<div class="card-price" style="color:{color};margin-top:10px;">'
-                f'{h.currency} {h.price_per_night:.0f}/night '
-                f'<span class="card-meta">({h.currency} {h.price_per_night * nights:.0f} total)</span>'
+                f'{curr} {h.price_per_night:.0f}/night '
+                f'<span class="card-meta">({curr} {h.price_per_night * nights:.0f} total)</span>'
                 f'</div></div>',
                 unsafe_allow_html=True,
             )
@@ -651,13 +651,13 @@ def render_cost_summary(
 
     cols = st.columns(4)
     with cols[0]:
-        st.metric("Cheapest Flight", f"${cheapest_flight:.0f}")
+        st.metric("Cheapest Flight", f"{currency} {cheapest_flight:.0f}")
     with cols[1]:
-        st.metric("Cheapest Hotel/Night", f"${cheapest_hotel:.0f}")
+        st.metric("Cheapest Hotel/Night", f"{currency} {cheapest_hotel:.0f}")
     with cols[2]:
-        st.metric(f"Hotel ({nights} nights)", f"${hotel_total:.0f}")
+        st.metric(f"Hotel ({nights} nights)", f"{currency} {hotel_total:.0f}")
     with cols[3]:
-        st.metric("Est. Minimum Total", f"${estimated:.0f}")
+        st.metric("Est. Minimum Total", f"{currency} {estimated:.0f}")
 
     if result.currency_rates:
         st.markdown("**Exchange Rates:**")

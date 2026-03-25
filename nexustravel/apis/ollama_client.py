@@ -32,6 +32,12 @@ def _repair_json(raw: str) -> str:
     if match:
         raw = raw[match.start():]
 
+    # Close any unterminated string value (truncated mid-string).
+    # Count unescaped quotes; if odd, the last string is open.
+    unescaped_quotes = re.findall(r'(?<!\\)"', raw)
+    if len(unescaped_quotes) % 2 != 0:
+        raw += '"'
+
     # Find the last matching } or ] and truncate anything after
     if raw.startswith("{"):
         last = raw.rfind("}")
@@ -59,18 +65,42 @@ def _repair_json(raw: str) -> str:
     if closes > 0:
         raw += "]" * closes
 
+    # Final pass: remove trailing commas that may appear after bracket balancing
+    raw = re.sub(r",\s*([}\]])", r"\1", raw)
+
     return raw
 
 
 class OllamaClient(BaseAPIClient):
-    """Client for the Ollama local LLM API."""
+    """Client for LLM API — uses Groq when GROQ_API_KEY is set, else Ollama."""
 
     RATE_LIMIT: float = settings.rate_limit_ollama
 
     def __init__(self, base_url: str | None = None, model: str | None = None) -> None:
-        self.BASE_URL = base_url or settings.ollama_base_url
-        self._model = model or settings.ollama_model
+        self._groq_key = settings.groq_api_key.strip()
+        self._use_groq = bool(self._groq_key)
+
+        if self._use_groq:
+            self.BASE_URL = "https://api.groq.com/openai/v1"
+            self._model = model or "llama-3.3-70b-versatile"
+            log.info("LLM backend: Groq (model=%s)", self._model)
+        else:
+            self.BASE_URL = base_url or settings.ollama_base_url
+            self._model = model or settings.ollama_model
+            log.info("LLM backend: Ollama (model=%s)", self._model)
+
         super().__init__()
+
+    async def _request(self, method, path, *, params=None, json_body=None, use_cache=True):
+        """Override to inject Groq auth header."""
+        if self._use_groq and self._session:
+            self._session.headers.update({
+                "Authorization": f"Bearer {self._groq_key}",
+                "Content-Type": "application/json",
+            })
+        return await super()._request(
+            method, path, params=params, json_body=json_body, use_cache=use_cache
+        )
 
     async def generate(
         self,
@@ -80,20 +110,39 @@ class OllamaClient(BaseAPIClient):
         temperature: float | None = None,
     ) -> str:
         """Send a generate request and return the raw response text."""
-        body: dict = {
-            "model": self._model,
-            "prompt": prompt,
-            "stream": False,
-            "options": {
-                "temperature": temperature or settings.ollama_temperature,
-                "num_predict": settings.ollama_max_tokens,
-            },
-        }
-        if system:
-            body["system"] = system
+        temp = temperature or settings.ollama_temperature
 
-        data = await self.post("api/generate", json_body=body)
-        return data.get("response", "")
+        if self._use_groq:
+            # Groq uses OpenAI-compatible chat completions API
+            messages = []
+            if system:
+                messages.append({"role": "system", "content": system})
+            messages.append({"role": "user", "content": prompt})
+
+            body = {
+                "model": self._model,
+                "messages": messages,
+                "temperature": temp,
+                "max_tokens": settings.ollama_max_tokens,
+            }
+            data = await self.post("chat/completions", json_body=body)
+            return data.get("choices", [{}])[0].get("message", {}).get("content", "")
+        else:
+            # Ollama native API
+            body: dict = {
+                "model": self._model,
+                "prompt": prompt,
+                "stream": False,
+                "options": {
+                    "temperature": temp,
+                    "num_predict": settings.ollama_max_tokens,
+                },
+            }
+            if system:
+                body["system"] = system
+
+            data = await self.post("api/generate", json_body=body)
+            return data.get("response", "")
 
     async def generate_structured(
         self,

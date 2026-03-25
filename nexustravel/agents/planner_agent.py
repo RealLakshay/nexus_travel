@@ -54,6 +54,22 @@ class PlannerAgent(BaseAgent):
         flight = self._select_flight(phase1.flights, query)
         hotel = self._select_hotel(phase1.hotels, query)
 
+        # Convert selected options to user's currency for display/logging
+        if flight or hotel:
+            rate_map = self._build_rate_map(query.currency, phase1.currency_rates)
+            if flight and flight.currency != query.currency:
+                flight = flight.model_copy()
+                flight.price = round(
+                    self._convert(flight.price, flight.currency, query.currency, rate_map), 2
+                )
+                flight.currency = query.currency
+            if hotel and hotel.currency != query.currency:
+                hotel = hotel.model_copy()
+                hotel.price_per_night = round(
+                    self._convert(hotel.price_per_night, hotel.currency, query.currency, rate_map), 2
+                )
+                hotel.currency = query.currency
+
         if flight:
             self.emit_thought(
                 f"Selected flight: {flight.airline} {flight.flight_number} "
@@ -369,3 +385,27 @@ class PlannerAgent(BaseAgent):
         meal_estimate = convert(meal_estimate_usd, "USD")
 
         return round(flight_cost + hotel_cost + activity_cost + meal_estimate, 2)
+
+    @staticmethod
+    def _build_rate_map(
+        budget_currency: str, currency_rates: list[CurrencyRate] | None = None
+    ) -> dict[str, float]:
+        """Build a rate lookup: currency code -> rate relative to budget currency."""
+        rate_map: dict[str, float] = {budget_currency: 1.0}
+        for r in (currency_rates or []):
+            if r.base == budget_currency:
+                rate_map[r.target] = r.rate
+            elif r.target == budget_currency:
+                rate_map[r.base] = 1.0 / r.rate if r.rate else 1.0
+        return rate_map
+
+    @staticmethod
+    def _convert(
+        amount: float, from_curr: str, to_curr: str, rate_map: dict[str, float]
+    ) -> float:
+        """Convert amount from one currency to another using the rate map."""
+        if from_curr == to_curr:
+            return amount
+        if from_curr in rate_map:
+            return amount / rate_map[from_curr]
+        return amount  # fallback: assume 1:1

@@ -119,7 +119,7 @@ class DayPlan(BaseModel):
     date: date
     activities: list[ActivitySlot] = Field(default_factory=list)
     meals: list[MealType] = Field(default_factory=list)
-    accommodation: str = ""
+    accommodation: str | None = ""
     day_cost: float = 0.0
 
 
