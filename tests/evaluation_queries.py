@@ -842,7 +842,7 @@ SCENARIOS: list[EvalScenario] = [
             origin="Delhi", destination="Bangkok",
             start_date=_d(60), end_date=_d(70),  # July - monsoon
             budget=40000, currency="INR", travelers=1,
-            preferences={"interests": ["nature", "food", "sightseeing"]},
+            preferences={"interests": ["nature", "food", "historic"]},
         ),
         difficulty="hard",
         expected_deadlock=True,

@@ -29,7 +29,12 @@ class BaseAPIClient:
 
     def __init__(self) -> None:
         self._session: aiohttp.ClientSession | None = None
-        self._limiter = AsyncLimiter(max_rate=self.RATE_LIMIT, time_period=1)
+        # Express rate limit so max_rate >= 1 (aiolimiter requires it).
+        # e.g., 0.5 req/s → 1 req per 2s; 5 req/s → 5 req per 1s.
+        if self.RATE_LIMIT >= 1:
+            self._limiter = AsyncLimiter(max_rate=self.RATE_LIMIT, time_period=1)
+        else:
+            self._limiter = AsyncLimiter(max_rate=1, time_period=1.0 / self.RATE_LIMIT)
         self._cache = DiskCache()
 
     async def __aenter__(self) -> BaseAPIClient:
@@ -77,13 +82,33 @@ class BaseAPIClient:
 
         assert self._session is not None, "Use as async context manager"
 
-        async with self._limiter:
-            log.debug("%s %s", method.upper(), url)
-            async with self._session.request(
-                method, url, params=params, json=json_body
-            ) as resp:
-                resp.raise_for_status()
-                data = await resp.json()
+        # 429 retry loop — does NOT consume tenacity attempts
+        max_429_retries = 5
+        for attempt_429 in range(max_429_retries):
+            async with self._limiter:
+                log.debug("%s %s", method.upper(), url)
+                async with self._session.request(
+                    method, url, params=params, json=json_body
+                ) as resp:
+                    if resp.status == 429:
+                        import asyncio
+                        retry_after = float(resp.headers.get("Retry-After", "10"))
+                        retry_after = min(max(retry_after, 5.0), 60.0)
+                        log.warning(
+                            "Rate limited (429) on %s, waiting %.1fs (attempt %d/%d)",
+                            url, retry_after, attempt_429 + 1, max_429_retries,
+                        )
+                        await asyncio.sleep(retry_after)
+                        continue
+                    resp.raise_for_status()
+                    data = await resp.json()
+                    break
+        else:
+            # Exhausted 429 retries — raise so tenacity can handle it
+            raise aiohttp.ClientResponseError(
+                resp.request_info, resp.history,
+                status=429, message="Rate limited — exhausted 429 retries",
+            )
 
         if method.upper() == "GET" and use_cache:
             self._cache.set(url, data, params)

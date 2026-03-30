@@ -4,6 +4,8 @@ import json
 import re
 from typing import TypeVar
 
+import aiohttp
+from aiolimiter import AsyncLimiter
 from pydantic import BaseModel
 from tenacity import (
     retry,
@@ -76,20 +78,32 @@ class OllamaClient(BaseAPIClient):
 
     RATE_LIMIT: float = settings.rate_limit_ollama
 
+    # Shared rate limiter across all instances so Groq quota is respected
+    # even when multiple PlannerAgent instances are created per scenario.
+    _shared_groq_limiter: AsyncLimiter | None = None
+
     def __init__(self, base_url: str | None = None, model: str | None = None) -> None:
         self._groq_key = settings.groq_api_key.strip()
-        self._use_groq = bool(self._groq_key)
+        self._use_groq = bool(self._groq_key) and not settings.force_ollama
 
         if self._use_groq:
             self.BASE_URL = "https://api.groq.com/openai/v1"
-            self._model = model or "llama-3.3-70b-versatile"
-            log.info("LLM backend: Groq (model=%s)", self._model)
+            self._model = model or settings.groq_model
+            self.RATE_LIMIT = settings.rate_limit_groq
+            log.info("LLM backend: Groq (model=%s, rate=%.2f req/s)", self._model, self.RATE_LIMIT)
         else:
             self.BASE_URL = base_url or settings.ollama_base_url
             self._model = model or settings.ollama_model
             log.info("LLM backend: Ollama (model=%s)", self._model)
 
         super().__init__()
+
+        # Replace per-instance limiter with shared one for Groq
+        if self._use_groq:
+            if OllamaClient._shared_groq_limiter is None:
+                OllamaClient._shared_groq_limiter = self._limiter
+            else:
+                self._limiter = OllamaClient._shared_groq_limiter
 
     async def _request(self, method, path, *, params=None, json_body=None, use_cache=True):
         """Override to inject Groq auth header."""
@@ -119,17 +133,30 @@ class OllamaClient(BaseAPIClient):
                 messages.append({"role": "system", "content": system})
             messages.append({"role": "user", "content": prompt})
 
-            body = {
+            # Detect if caller expects JSON (structured generation)
+            wants_json = "JSON" in (system or "")
+
+            body: dict = {
                 "model": self._model,
                 "messages": messages,
                 "temperature": temp,
-                "max_tokens": settings.ollama_max_tokens,
+                "max_tokens": settings.groq_max_tokens,
             }
+            if wants_json:
+                body["response_format"] = {"type": "json_object"}
+
             data = await self.post("chat/completions", json_body=body)
-            return data.get("choices", [{}])[0].get("message", {}).get("content", "")
+            content = data.get("choices", [{}])[0].get("message", {}).get("content", "")
+
+            # Check for truncation (finish_reason != "stop")
+            finish = data.get("choices", [{}])[0].get("finish_reason", "stop")
+            if finish == "length" and content:
+                log.warning("Groq response truncated (finish_reason=length), %d chars", len(content))
+
+            return content
         else:
             # Ollama native API
-            body: dict = {
+            body = {
                 "model": self._model,
                 "prompt": prompt,
                 "stream": False,
@@ -193,6 +220,14 @@ class OllamaClient(BaseAPIClient):
                     attempt + 1, raw[:300] if raw else "(empty)",
                 )
                 last_error = exc
+            except aiohttp.ClientResponseError as exc:
+                # HTTP errors (429 rate limit, 400 bad request, etc.)
+                # should propagate immediately — retrying with higher
+                # temperature won't fix an API-level error.
+                log.warning(
+                    "HTTP error on attempt %d: %s", attempt + 1, exc
+                )
+                raise
             except (ValueError, Exception) as exc:
                 log.warning(
                     "Validation failed on attempt %d: %s", attempt + 1, exc

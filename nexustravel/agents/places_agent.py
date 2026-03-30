@@ -12,6 +12,19 @@ from nexustravel.models.enums import AgentRole, Phase
 from nexustravel.models.schemas import Attraction, GeoLocation, TravelQuery
 
 
+# Map user-facing interest names to valid OpenTripMap API kinds.
+# "food" and "nature" are NOT valid — use "foods" and "natural" instead.
+_INTEREST_TO_KINDS: dict[str, str] = {
+    "beaches": "beaches",
+    "nature": "natural",
+    "food": "foods",
+    "art": "cultural",
+    "music": "theatres_and_entertainments",
+    "sports": "sport",
+    "shopping": "amusements",
+}
+
+
 class PlacesAgent(BaseAgent):
     """Finds attractions and points of interest at the destination."""
 
@@ -56,6 +69,7 @@ class PlacesAgent(BaseAgent):
                 }
                 interests = sorted(expanded)
 
+            interests = [_INTEREST_TO_KINDS.get(i, i) for i in interests]
             kinds = ",".join(interests) if interests else "interesting_places"
             radius = 15000 if broaden_search else 10000
             limit = 80 if broaden_search else 50

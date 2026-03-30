@@ -63,10 +63,14 @@ from nexustravel.agents.critique_orchestrator import CritiqueOrchestrator
 from nexustravel.agents.deadlock_monitor import detect_deadlock
 from nexustravel.models.schemas import DeadlockSignal, CompromiseProposal
 
+from config.settings import settings
 from tests.evaluation_queries import SCENARIOS, EvalScenario, get_by_difficulty
 
+# ── Use Groq API for evaluation (faster than local Ollama) ──────
+settings.force_ollama = False
+
 # ── Paths ──────────────────────────────────────────────────────────────
-FIGURES_DIR = Path("tests/figures")
+FIGURES_DIR = Path("evaluation_results")
 FIGURES_DIR.mkdir(exist_ok=True)
 RESULTS_FILE = FIGURES_DIR / "eval_results.json"
 LOG_FILE = FIGURES_DIR / "eval_run.log"
@@ -176,12 +180,12 @@ def extract_metrics(scenario: EvalScenario, result: PipelineResult, mode: str, w
 
     scores = [h.consensus.score for h in history if h.consensus]
     m.score_trajectory = [round(s, 4) for s in scores]
-    if scores:
-        m.score_improvement_per_iter = [round(scores[i] - scores[i - 1], 4) for i in range(1, len(scores))]
+    prev_score = 0.0
     for i, s in enumerate(scores):
-        if s >= 0.8:
+        m.score_improvement_per_iter.append(round(s - prev_score, 4))
+        prev_score = s
+        if s >= 0.8 and m.convergence_iteration == 0:
             m.convergence_iteration = i + 1
-            break
 
     # Routing rules & deadlock & compromise
     for h in history:
@@ -190,17 +194,19 @@ def extract_metrics(scenario: EvalScenario, result: PipelineResult, mode: str, w
             m.routing_rule_b_count += 1
             if m.deadlock_first_iteration == 0:
                 m.deadlock_first_iteration = h.iteration
-        elif h.consensus and not (h.deadlock and h.deadlock.detected):
-            m.routing_rule_a_count += 1
+        elif h.consensus and not h.consensus.reached:
+            # Consensus not reached and no deadlock → Rule A (critique → re-draft)
+            # Don't count the final iteration (loop ended, no re-draft happened)
+            if h.iteration < m.iterations:
+                m.routing_rule_a_count += 1
 
         if h.compromise and h.compromise.actions:
             m.compromises_made += 1
             for a in h.compromise.actions:
                 strat = a.strategy.value if hasattr(a.strategy, "value") else str(a.strategy)
-                if strat not in m.compromise_strategies:
-                    m.compromise_strategies.append(strat)
+                m.compromise_strategies.append(strat)
 
-    m.compromise_escalation_depth = len(m.compromise_strategies)
+    m.compromise_escalation_depth = len(set(m.compromise_strategies))
 
     for h in history:
         if h.deadlock and h.deadlock.detected and h.deadlock.edges:
@@ -211,7 +217,7 @@ def extract_metrics(scenario: EvalScenario, result: PipelineResult, mode: str, w
 
     # Per-validator verdicts
     if fc and fc.feedbacks:
-        role_map = {"CRITIC": "critic", "BUDGET_ANALYST": "budget", "LOGISTICS": "logistics"}
+        role_map = {"critic": "critic", "budget": "budget", "logistics": "logistics", "validator": "logistics"}
         for fb in fc.feedbacks:
             role_key = fb.agent.value if hasattr(fb.agent, "value") else str(fb.agent)
             mapped = role_map.get(role_key, "")
@@ -451,6 +457,8 @@ async def main(args):
     log.info(f"=" * 60)
     log.info(f"NexusTravel Evaluation Runner")
     log.info(f"=" * 60)
+    backend = f"Groq ({settings.groq_model})" if settings.groq_api_key.strip() and not settings.force_ollama else f"Ollama ({settings.ollama_model})"
+    log.info(f"LLM backend:   {backend}")
     log.info(f"Scenarios:     {len(scenarios)}")
     log.info(f"Modes:         {modes}")
     log.info(f"Total runs:    {len(scenarios) * len(modes)}")
@@ -505,6 +513,10 @@ async def main(args):
             gc.collect()
             log.info(f"  [GC] Memory cleanup after {i+1} runs")
 
+        # Cooldown between scenarios to respect API rate limits
+        if i < total_work - 1:
+            await asyncio.sleep(3)
+
     total_elapsed = time.time() - start_time
     log.info(f"")
     log.info(f"{'=' * 60}")
@@ -529,8 +541,8 @@ if __name__ == "__main__":
     parser.add_argument("--scenarios", nargs="*", help="Specific scenario IDs (e.g., E01 H03)")
     parser.add_argument("--difficulty", nargs="*", choices=["easy", "medium", "hard", "extreme"],
                         help="Filter by difficulty")
-    parser.add_argument("--timeout", type=float, default=300,
-                        help="Timeout per scenario in seconds (default: 300)")
+    parser.add_argument("--timeout", type=float, default=600,
+                        help="Timeout per scenario in seconds (default: 600)")
     parser.add_argument("--batch-size", type=int, default=10,
                         help="GC cleanup interval (default: 10)")
 

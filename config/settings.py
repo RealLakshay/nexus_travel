@@ -20,6 +20,9 @@ class Settings(BaseSettings):
 
     # ── Groq Cloud LLM ───────────────────────────────────────
     groq_api_key: str = ""
+    groq_model: str = "llama-3.1-8b-instant"
+    groq_max_tokens: int = 16384
+    rate_limit_groq: float = 0.5          # Groq free-tier: ~30 req/min
 
     # ── HTTP defaults ───────────────────────────────────────
     http_timeout: float = 180.0
@@ -32,8 +35,8 @@ class Settings(BaseSettings):
     rate_limit_nominatim: float = 1.0
     rate_limit_adsb: float = 2.0
     rate_limit_opensky: float = 1.0
-    rate_limit_overpass: float = 2.0
-    rate_limit_opentripmap: float = 5.0
+    rate_limit_overpass: float = 0.5
+    rate_limit_opentripmap: float = 1.0
     rate_limit_open_meteo: float = 5.0
     rate_limit_frankfurter: float = 5.0
 
@@ -44,7 +47,7 @@ class Settings(BaseSettings):
 
     # ── Cache ───────────────────────────────────────────────
     cache_dir: str = ".cache"
-    cache_ttl: int = Field(default=3600, description="Default TTL in seconds")
+    cache_ttl: int = Field(default=86400, description="Default TTL in seconds")
 
     # ── Logging ─────────────────────────────────────────────
     log_level: str = "INFO"
@@ -55,6 +58,7 @@ class Settings(BaseSettings):
     # ── Pipeline ────────────────────────────────────────────
     max_iterations: int = 5
     consensus_threshold: float = 0.8
+    force_ollama: bool = False  # bypass Groq even when API key is set
 
 
 settings = Settings()

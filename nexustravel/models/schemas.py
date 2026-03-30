@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from nexustravel.models.enums import (
     AccommodationType,
@@ -61,6 +61,11 @@ class HotelOption(BaseModel):
     currency: str = "USD"
     rating: float | None = None
     amenities: list[str] = Field(default_factory=list)
+
+    @field_validator("amenities", mode="before")
+    @classmethod
+    def _coerce_amenities(cls, v: object) -> list[str]:
+        return v if isinstance(v, list) else []
 
 
 class Attraction(BaseModel):

@@ -49,6 +49,7 @@ class TravelMode(str, Enum):
     BUS = "bus"
     CAR = "car"
     WALK = "walk"
+    FERRY = "ferry"
 
 
 class AccommodationType(str, Enum):
