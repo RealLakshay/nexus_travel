@@ -323,7 +323,19 @@ A thread-safe `ThoughtStream` mechanism provides real-time observability into ag
 
 ## VII. Evaluation
 
-*[To be completed]*
+*[Run Section 12 of `tests/evaluation.ipynb` to auto-generate this section with real numbers.
+The cell labelled "Section VII — Evaluation Text Generator" (Cell 63) prints a complete draft
+ready to paste here. Paper figures are saved to `evaluation_results/paper_figures/`.]*
+
+<!-- FIGURE PLACEMENT GUIDE (use after running evaluation notebook Section 12)
+Fig. 2  →  evaluation_results/paper_figures/fig2_convergence_rate.pdf      (double-col)
+Fig. 3  →  evaluation_results/paper_figures/fig3_score_trajectories.pdf     (double-col)
+Fig. 4  →  evaluation_results/paper_figures/fig4_ablation_heatmap.pdf       (double-col)
+Fig. 5  →  evaluation_results/paper_figures/fig5_deadlock_violations.pdf    (double-col)
+Fig. 6  →  evaluation_results/paper_figures/fig6_budget_adherence.pdf       (double-col)
+Fig. 7  →  evaluation_results/paper_figures/fig7_routing_deadlock_methods.pdf (double-col)
+Fig. 8  →  evaluation_results/paper_figures/fig8_validator_verdicts.pdf     (double-col)
+-->
 
 ---
 
