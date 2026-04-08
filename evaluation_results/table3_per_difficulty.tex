@@ -1,0 +1,19 @@
+\begin{table}[t]
+\centering
+\caption{Per-difficulty comparison: Full pipeline vs Single-Pass baseline.}
+\label{tab:per_difficulty}
+\begin{tabular}{llcccc}
+\toprule
+\textbf{Difficulty} & \textbf{Mode} & \textbf{Conv.\%} & \textbf{Score} & \textbf{Iters} & \textbf{Deadlocks} \\
+\midrule
+    Easy & Full & 85\% & 0.923 & 2.5 & 10 \\
+    Easy & Single & 50\% & 0.807 & 1.0 & 0 \\
+    Medium & Full & 83\% & 0.858 & 2.3 & 13 \\
+    Medium & Single & 33\% & 0.657 & 1.0 & 0 \\
+    Hard & Full & 50\% & 0.719 & 4.0 & 36 \\
+    Hard & Single & 20\% & 0.566 & 1.0 & 0 \\
+    Extreme & Full & 50\% & 0.734 & 4.2 & 18 \\
+    Extreme & Single & 10\% & 0.557 & 1.0 & 0 \\
+\bottomrule
+\end{tabular}
+\end{table}

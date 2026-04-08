@@ -1,0 +1,16 @@
+\begin{table}[t]
+\centering
+\caption{Main evaluation results across 100 diverse travel planning scenarios.}
+\label{tab:main_results}
+\begin{tabular}{lccccccc}
+\toprule
+\textbf{System} & \textbf{Conv.\%} & \textbf{Avg Score} & \textbf{Avg Iters} & \textbf{DL} & \textbf{Comp.} & \textbf{Budget OK} & \textbf{Time} \\
+\midrule
+    \textbf{NexusTravel (Full)} & 67.0\% & 0.805 & 3.25 & 77 & 77 & 69.0\% & 271s \\
+    w/o Deadlock Detection & 54.0\% & 0.760 & 3.34 & 0 & 0 & 40.0\% & 257s \\
+    w/o Compromise Resolution & 76.0\% & 0.815 & 3.10 & 29 & 0 & 76.0\% & 223s \\
+    w/o Consensus Conditioning & 64.0\% & 0.784 & 3.38 & 46 & 46 & 66.0\% & 264s \\
+    Single-Pass LLM & 28.0\% & 0.640 & 1.00 & 0 & 0 & 40.0\% & 67s \\
+\bottomrule
+\end{tabular}
+\end{table}

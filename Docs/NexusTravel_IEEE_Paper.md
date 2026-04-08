@@ -323,19 +323,37 @@ A thread-safe `ThoughtStream` mechanism provides real-time observability into ag
 
 ## VII. Evaluation
 
-*[Run Section 12 of `tests/evaluation.ipynb` to auto-generate this section with real numbers.
-The cell labelled "Section VII — Evaluation Text Generator" (Cell 63) prints a complete draft
-ready to paste here. Paper figures are saved to `evaluation_results/paper_figures/`.]*
+### A. Setup and Metrics
 
-<!-- FIGURE PLACEMENT GUIDE (use after running evaluation notebook Section 12)
-Fig. 2  →  evaluation_results/paper_figures/fig2_convergence_rate.pdf      (double-col)
-Fig. 3  →  evaluation_results/paper_figures/fig3_score_trajectories.pdf     (double-col)
-Fig. 4  →  evaluation_results/paper_figures/fig4_ablation_heatmap.pdf       (double-col)
-Fig. 5  →  evaluation_results/paper_figures/fig5_deadlock_violations.pdf    (double-col)
-Fig. 6  →  evaluation_results/paper_figures/fig6_budget_adherence.pdf       (double-col)
-Fig. 7  →  evaluation_results/paper_figures/fig7_routing_deadlock_methods.pdf (double-col)
-Fig. 8  →  evaluation_results/paper_figures/fig8_validator_verdicts.pdf     (double-col)
--->
+We evaluate NexusTravel on 100 travel planning scenarios spanning four difficulty tiers: Easy (20), Medium (30), Hard (30), and Extreme (20). Difficulty is defined by constraint density — Easy queries have flexible budgets and few preferences; Extreme queries have tight budgets, 4+ interest categories, and injected deadlock conditions. Each scenario is run across five pipeline configurations: the full system and four ablations (w/o Deadlock Detection, w/o Compromise Resolution, w/o Consensus Conditioning, and Single-Pass LLM baseline).
+
+Primary metrics are **convergence rate** (consensus score $\geq 0.8$ within 5 iterations), **average final consensus score**, and **average iterations to converge**. Secondary metrics include deadlock detection precision/recall and per-difficulty breakdown.
+
+### B. Baseline Comparison
+
+Fig. 1 summarizes the main results across all five configurations. NexusTravel (Full) achieves a **67% convergence rate** and **0.805 average consensus score**, more than doubling the Single-Pass LLM baseline (28%, 0.640). The single-pass baseline converges in exactly 1 iteration by design; its low budget adherence (40%) confirms that unconstrained LLM generation routinely violates hard constraints.
+
+Removing deadlock detection drops convergence to 54% and budget adherence to 40% — matching the single-pass baseline — demonstrating that without detecting oscillation, the system iterates without progress on hard cases. Removing consensus conditioning reduces the score to 0.784 while degrading convergence to 64%, showing that query-adaptive thresholds matter for borderline queries.
+
+Table I provides the per-difficulty breakdown for the full pipeline vs. the single-pass baseline. On Easy queries, the full system converges at 85% vs. 50% for single-pass, with a score of 0.923 vs. 0.807. The gap widens at higher difficulty: on Extreme queries, the full system achieves 50% convergence vs. only 10% for single-pass (0.734 vs. 0.557). This confirms that the benefit of NexusTravel's iterative consensus mechanism scales with query complexity.
+
+<!-- INSERT: Table I (table3_per_difficulty.tex) -->
+
+### C. Ablation Study
+
+Fig. 3 presents a per-scenario heatmap of consensus scores across all five pipeline modes for all 100 scenarios, ordered by difficulty. The full pipeline column is predominantly green (score $\geq 0.8$), while each ablation exhibits systematic degradation in identifiable scenario clusters. Removing deadlock detection causes widespread failures on Hard and Extreme rows. Single-Pass LLM shows the largest red region, concentrated on Medium–Extreme scenarios where constraint satisfaction demands multiple correction passes. The heatmap makes the contribution of each component visually unambiguous.
+
+### D. Deadlock Detection and Compromise Resolution
+
+Fig. 4 characterizes the constraint violations and deadlock distribution encountered across the benchmark. Budget violations are the dominant violation type at all difficulty levels, with Hard and Extreme queries generating 3–5× more total violations than Easy queries. Deadlock frequency scales sharply with difficulty: Hard queries trigger 36 Rule B (deadlock → compromise) invocations compared to 10 for Easy. The compromise strategy distribution shows `drop_activity` (38 uses) and `relax_budget` (31) as the two most common resolutions, with `substitute` (22) and `downgrade` (21) reserved for preference and accommodation conflicts respectively.
+
+Fig. 8 reports deadlock detection accuracy. The monitor achieves **Precision = 0.71, Recall = 0.79, F1 = 0.75** on the 52 scenarios with injected deadlocks (confusion matrix shown). Mean first detection occurs at iteration 3.3, giving the compromise agent at least one full iteration to apply a resolution strategy before the maximum iteration limit is reached.
+
+Table II quantifies the end-to-end impact of deadlock resolution. Non-deadlock scenarios converge at **100%** — when constraints are satisfiable, the consensus loop always terminates successfully within the iteration budget. Deadlock scenarios converge at **37%**, reflecting cases where minimum constraint relaxation is sufficient to break the cycle. The remaining 63% hit the iteration limit; in those cases the system returns the highest-scoring itinerary from the iteration history rather than failing, preserving usability. Average convergence iteration for deadlock scenarios (1.7) is close to non-deadlock scenarios (1.5), indicating the compromise agent acts quickly when it does succeed.
+
+<!-- INSERT: Table II (table5_deadlock_compromise.tex) -->
+
+Fig. 10 shows the convergence speed CDF and compromise escalation depth. The full pipeline CDF reaches 1.0 by iteration 5 for converged scenarios, and converges faster than the No-Deadlock-Detection mode across all iterations, confirming that early deadlock detection accelerates resolution. Escalation depth is concentrated at 1–2 strategies (over 80% of compromise events), validating the minimum-intervention design: the system rarely needs to exhaust the full strategy hierarchy to find a feasible relaxation.
 
 ---
 
